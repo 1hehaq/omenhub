@@ -18,7 +18,11 @@ install=omenhub.install
 # The programs are built without debug symbols, so there is nothing to split off.
 options=(!debug)
 
-_top() { cd "$startdir/.."; }
+# Goes to the checkout, and keeps the path of your home folder out of the programs.
+_top() {
+  cd "$startdir/.."
+  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+}
 
 prepare() {
   _top
