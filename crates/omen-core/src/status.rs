@@ -68,6 +68,8 @@ pub enum Gpu {
     Absent,
     /// Powered off by runtime power management.
     Asleep,
+    /// On but doing nothing. It is not being asked for values, because that would keep it on.
+    Idle,
     Awake(GpuSample),
 }
 
@@ -112,6 +114,7 @@ impl Status {
         match &self.gpu {
             Gpu::Absent => w.put("gpu", "absent"),
             Gpu::Asleep => w.put("gpu", "asleep"),
+            Gpu::Idle => w.put("gpu", "idle"),
             Gpu::Awake(g) => {
                 w.put("gpu", "awake");
                 w.put_some("gpu.temp", g.temp);
@@ -147,6 +150,7 @@ impl Status {
                 "gpu" => match value {
                     "awake" => gpu_awake = true,
                     "asleep" => s.gpu = Gpu::Asleep,
+                    "idle" => s.gpu = Gpu::Idle,
                     _ => s.gpu = Gpu::Absent,
                 },
                 "gpu.temp" => gpu.temp = Some(number(value)?),
@@ -234,7 +238,8 @@ mod tests {
             charge_held: Some(false),
             alert: Some("The CPU fan stopped".into()),
         };
-        for s in [Status::default(), Status { gpu: Gpu::Asleep, ..Status::default() }, full] {
+        let gpu = |gpu| Status { gpu, ..Status::default() };
+        for s in [Status::default(), gpu(Gpu::Asleep), gpu(Gpu::Idle), full] {
             assert_eq!(Status::parse(&s.to_text()), Ok(s));
         }
     }

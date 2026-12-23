@@ -1,23 +1,41 @@
 //! A private copy of the captured sensor tree, for one test to change as it likes.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::Root;
 
+const JOURNAL: &str = "writes";
+
 #[derive(Debug)]
 pub struct Fixture(PathBuf);
 
 impl Fixture {
-    /// The OMEN 16 with board `8BCD`, idle on its charger, with the NVIDIA GPU asleep.
+    /// The OMEN 16 with board `8BCD` and omenhub's module loaded, idle on its charger, with the
+    /// NVIDIA GPU asleep.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Fixture {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let name = format!("omenhub-fixture-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
         let dir = std::env::temp_dir().join(name);
         copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/8bcd"), &dir);
-        Fixture(dir)
+        let f = Fixture(dir);
+        // The capture is from before the module existed.
+        for (file, value) in [
+            ("fan_speed", "2600 2900"),
+            ("fan_control", "firmware"),
+            ("zone_colors", "FF0000 FF0000 FF0000 FF0000"),
+            ("cpu_power_limit", "0"),
+            ("gpu_power", "0 1"),
+            ("charge_mode", "auto"),
+            ("temperatures", "34 39"),
+        ] {
+            f.set(&format!("/sys/devices/platform/omenhub/{file}"), value);
+        }
+        f.set("/sys/class/leds/omenhub::kbd_backlight/brightness", "100");
+        f
     }
 
     pub fn root(&self) -> Root {
@@ -36,6 +54,16 @@ impl Fixture {
         fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).trim_end().to_owned()
     }
 
+    /// Every value omenhub has written so far, in order, as `file=value`.
+    pub fn writes(&self) -> Vec<String> {
+        fs::read_to_string(self.0.join(JOURNAL)).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+
+    /// Forgets the writes so far.
+    pub fn clear_writes(&self) {
+        let _ = fs::remove_file(self.0.join(JOURNAL));
+    }
+
     /// Removes a file or a directory with all it holds.
     pub fn remove(&self, path: &str) {
         let path = self.root().path(path);
@@ -52,6 +80,12 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Remembers a write for [`Fixture::writes`].
+pub(crate) fn note(root: &Path, write: String) {
+    let journal = fs::File::options().create(true).append(true).open(root.join(JOURNAL));
+    writeln!(journal.expect("open journal"), "{write}").expect("write journal");
 }
 
 fn copy(from: &Path, to: &Path) {

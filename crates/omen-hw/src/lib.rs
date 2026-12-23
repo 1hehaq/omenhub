@@ -4,16 +4,21 @@
 //! and procfs instead of the real ones.
 
 mod battery;
+mod controls;
 mod cpu;
+mod gpu;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 mod machine;
+mod nvml;
 mod rates;
 mod sampler;
 mod sys;
 
 pub use battery::{Battery, Charge};
+pub use controls::{Controls, FanCommand};
 pub use cpu::Core;
+pub use gpu::GpuWatch;
 pub use machine::Machine;
 pub use rates::Rates;
 pub use sampler::{Igpu, Memory, Sample, Sampler, Temperatures};

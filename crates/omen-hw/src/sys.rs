@@ -1,4 +1,6 @@
-use std::fs;
+use std::fmt::Display;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -20,6 +22,20 @@ impl Root {
     /// Where an absolute path really is.
     pub fn path(&self, absolute: &str) -> PathBuf {
         self.0.join(absolute.trim_start_matches('/'))
+    }
+
+    /// Writes a value to a control file, which must exist. The error names the file.
+    pub(crate) fn write(&self, path: &Path, value: impl Display) -> Result<(), String> {
+        let value = value.to_string();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // The driver sees one write call, and its answer is that call's result. Opening without
+        // creating keeps a missing control from turning into a stray file.
+        let mut open = File::options();
+        open.write(true).truncate(cfg!(any(test, feature = "fixture")));
+        open.open(path).and_then(|mut f| f.write_all(value.as_bytes())).map_err(|e| format!("{name}: {e}"))?;
+        #[cfg(any(test, feature = "fixture"))]
+        crate::fixture::note(&self.0, format!("{name}={value}"));
+        Ok(())
     }
 
     /// The entries of a directory in name order; none if it cannot be read.

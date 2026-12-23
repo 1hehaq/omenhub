@@ -64,11 +64,11 @@ settings would stop when it closes). A root service plus an unprivileged app was
  user session                              root                                kernel
 ┌──────────────────────────┐  unix    ┌──────────────────────────┐  sysfs  ┌───────────────────────┐
 │ omenhub    (Rune app)    │ socket   │ omenhubd (service)       │◄───────►│ hp-wmi (in-tree)      │
-│  reads /proc and /sys    │◄────────►│  validates and applies   │         │  profile, fans, MUX   │
+│  reads /proc and /sys    │◄────────►│  validates and applies   │         │  profile, MUX         │
 │ omenctl    (CLI)         │          │  fan engine + guard      │◄───────►│ omenhub (ours, GPL-2) │
 └──────────────────────────┘          │  lighting effects        │         │  RGB, limits, charge  │
-                                      │  charge limiter          │         └───────────────────────┘
-                                      └──────────────────────────┘
+                                      │  charge limiter          │         │  fans                 │
+                                      └──────────────────────────┘         └───────────────────────┘
 ```
 
 | Unit | Responsibility | Depends on |
@@ -95,6 +95,8 @@ Under `/sys/devices/platform/omenhub/`:
 
 | Attribute | Access | Format | Kernel-side validation |
 |---|---|---|---|
+| `fan_speed` | ro | `<cpu> <gpu>` in rpm | one firmware call; the in-tree driver needs two |
+| `fan_control` | rw | `<cpu> <gpu>` in rpm, `max`, `firmware <profile>` or `software <profile>` | 2000 rpm up to the top of the BIOS fan table; no way to say 0 |
 | `zone_colors` | rw | four `RRGGBB` words: right, centre, left, WASD | exactly four, hex |
 | `cpu_power_limit` | rw | watts, `0` = firmware default | `0` or 30–60, the range OGH itself sends on this board |
 | `gpu_power` | rw | `<ctgp> <ppab>`, each `0` or `1` | keeps the dState and temperature bytes as read |
@@ -108,6 +110,20 @@ backlight off; other values scale the zone colours, because the firmware only kn
 Rules: one mutex around every firmware call; input never shorter than four bytes (this firmware
 aborts on an empty one); output buffers length-checked; colour writes are read-modify-write of
 the 128-byte table; no module parameter can widen what is accepted; no EC, port or MSR access.
+
+### Why fans do not go through `hp-wmi`
+
+The in-tree driver has `pwm1` and `pwm1_enable`, and omenhub leaves them alone:
+
+- Its automatic mode writes the level pair `{0, 0}`. Measured on a sibling board, 0 means *off*:
+  the fans stood still for minutes until the firmware's own curve came back.
+- In manual mode it repeats the last speed every 90 s for as long as the kernel runs. If the
+  service died at 2000 rpm, 2000 rpm it would stay.
+- Its conversion from pwm to level rounds down twice, so most speeds land 100 rpm low.
+
+The firmware forgets a speed it was given 120 s after the last request. The service repeats its
+request every 30 s, so a service that hangs or dies loses the fans to the firmware without anyone
+having to notice. Handing back on purpose uses the firmware's own "fans by BIOS" flag, as OGH does.
 
 ## Service `omenhubd`
 
@@ -123,23 +139,23 @@ the 128-byte table; no module parameter can widen what is accepted; no EC, port 
 
 | Mode | What it does |
 |---|---|
-| Auto | `pwm1_enable=2`. The firmware's own control. The default everywhere. |
+| Auto | The firmware's own control. The default everywhere. |
 | Curve | Temperature to rpm per fan, linear between points. |
 | Manual | Fixed rpm per fan. |
-| Max | `pwm1_enable=0`. |
+| Max | The firmware's full-speed switch. |
 
 Safety rules, all enforced in the service whatever the client sends:
 
-1. **Floor 2000 rpm.** Level 0 stops the fans on this board and they stay stopped after the
-   keep-alive lapses, so it is never written.
+1. **Floor 2000 rpm.** Level 0 can stop the fans, so nothing in omenhub can write it.
 2. **Heat overrides quiet.** Above 85 °C curve and manual modes run at least 4500 rpm.
 3. **Guard.** 95 °C for 10 s forces Max until the CPU stays under 85 °C for 30 s.
-4. **Blind means auto.** Three failed temperature reads, three failed writes, or a fan reading
-   0 rpm for 10 s while driven return control to the firmware and raise a visible alert.
-5. **Leaving is safe.** Exit, crash, watchdog kill and sleep all restore `pwm1_enable=2`:
-   a drop guard and panic hook in process, `ExecStopPost=` outside it, and a system-sleep hook.
-   Before handing back from a low speed the service first raises it, because the firmware can
-   keep the last written level for minutes.
+4. **Blind means firmware.** After three failed temperature reads the fans go back to the
+   firmware, which has sensors of its own, with a visible alert.
+5. **Stopped means Max.** A fan reading 0 rpm for 10 s, or three failed writes, asks for full
+   speed and raises an alert. This also holds in Auto: a hand-back is watched, not trusted.
+6. **Leaving is safe.** Exit, crash, watchdog kill and sleep all hand back to the firmware: the
+   service itself, `ExecStopPost=` after it, and a system-sleep hook before sleep. The speed
+   written last is never a low one, because the firmware can return to it for minutes.
 
 Temperatures use the median of three samples. Speed rises at once and falls at most 300 rpm per
 second after a 4 s hold, so the fans do not hunt.
@@ -213,7 +229,8 @@ Performance mode, never for decoration.
 3. The kernel module in QEMU against an ACPI table that emulates the `8BCD` firmware, including
    its refusals and its abort on empty input, before it is ever loaded on the laptop.
 4. Headless snapshots of every page in dark and light.
-5. On the laptop, in rising order of risk: reads, lighting, profile, fans with a watcher, limits,
+5. On the laptop, in rising order of risk: reads, lighting, profile, fans with a watcher (first of
+   all what a hand-back really does on this board), limits,
    charge switch. The graphics switch is only read; using it stays the owner's decision.
 
 ## Left to the builder
