@@ -459,7 +459,7 @@ fn many_refresh_rates_come_as_a_menu() {
 #[test]
 fn a_press_on_a_drawn_key_picks_its_zone() {
     let mut rt = window(scene("lighting"), TALL);
-    for (legend, zone) in [("tab", Zone::Left), ("W", Zone::Wasd), ("H", Zone::Centre), ("enter", Zone::Right)] {
+    for (legend, zone) in [("TAB", Zone::Left), ("W", Zone::Wasd), ("H", Zone::Centre), ("ENTER", Zone::Right)] {
         let all = rt.elements();
         let cap = all.iter().find(|e| e.path.contains("/keyboard/") && e.text.as_deref() == Some(legend));
         let [x, y, w, h] = cap.unwrap_or_else(|| panic!("no key {legend}")).rect;

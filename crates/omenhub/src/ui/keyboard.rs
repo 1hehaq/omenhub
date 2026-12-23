@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use omen_core::{Rgb, Zone};
-use rune::{Color, Cursor, Drag, El, Live, LiveRev, Phase, Shape, TextStyle, Tx, canvas_with, canvas_with_live, el, icon, row, text};
+use rune::{Color, Cursor, Drag, El, Icon, Live, LiveRev, Phase, Shape, TextStyle, Tx, canvas_with, canvas_with_live, el, icon, row, text};
 
 use crate::app::App;
 use crate::icons;
@@ -24,145 +24,45 @@ struct Cap {
 /// The keys of a row: legend and width.
 type Keys = &'static [(&'static str, f32)];
 
-/// Top row keys share the width of fifteen.
-const F: f32 = 15.0 / 14.0;
+/// The main block's width, which every row fills.
+const MAIN: f32 = 14.35;
+/// Fifteen keys share the top row.
+const F: f32 = MAIN / 15.0;
 
 /// The main block. After each row: at which key the middle zone begins, and the right one.
+#[rustfmt::skip]
 const ROWS: [(Keys, usize, usize); 6] = [
-    (
-        &[
-            ("esc", F),
-            ("f1", F),
-            ("f2", F),
-            ("f3", F),
-            ("f4", F),
-            ("f5", F),
-            ("f6", F),
-            ("f7", F),
-            ("f8", F),
-            ("f9", F),
-            ("f10", F),
-            ("f11", F),
-            ("f12", F),
-            ("prt sc", F),
-        ],
-        6,
-        13,
-    ),
-    (
-        &[
-            ("`", 1.0),
-            ("1", 1.0),
-            ("2", 1.0),
-            ("3", 1.0),
-            ("4", 1.0),
-            ("5", 1.0),
-            ("6", 1.0),
-            ("7", 1.0),
-            ("8", 1.0),
-            ("9", 1.0),
-            ("0", 1.0),
-            ("-", 1.0),
-            ("=", 1.0),
-            ("backspace", 2.0),
-        ],
-        6,
-        13,
-    ),
-    (
-        &[
-            ("tab", 1.5),
-            ("Q", 1.0),
-            ("W", 1.0),
-            ("E", 1.0),
-            ("R", 1.0),
-            ("T", 1.0),
-            ("Y", 1.0),
-            ("U", 1.0),
-            ("I", 1.0),
-            ("O", 1.0),
-            ("P", 1.0),
-            ("[", 1.0),
-            ("]", 1.0),
-            ("\\", 1.5),
-        ],
-        5,
-        13,
-    ),
-    (
-        &[
-            ("caps", 1.75),
-            ("A", 1.0),
-            ("S", 1.0),
-            ("D", 1.0),
-            ("F", 1.0),
-            ("G", 1.0),
-            ("H", 1.0),
-            ("J", 1.0),
-            ("K", 1.0),
-            ("L", 1.0),
-            (";", 1.0),
-            ("'", 1.0),
-            ("enter", 2.25),
-        ],
-        5,
-        12,
-    ),
-    (
-        &[
-            ("shift", 2.25),
-            ("Z", 1.0),
-            ("X", 1.0),
-            ("C", 1.0),
-            ("V", 1.0),
-            ("B", 1.0),
-            ("N", 1.0),
-            ("M", 1.0),
-            (",", 1.0),
-            (".", 1.0),
-            ("/", 1.0),
-            ("shift", 2.75),
-        ],
-        5,
-        11,
-    ),
-    (
-        &[
-            ("ctrl", 1.25),
-            ("fn", 1.0),
-            ("win", 1.0),
-            ("alt", 1.25),
-            ("", 6.25),
-            ("alt", 1.25),
-            ("menu", 1.5),
-            ("ctrl", 1.5),
-        ],
-        4,
-        6,
-    ),
+    (&[("ESC", F), ("F1", F), ("F2", F), ("F3", F), ("F4", F), ("F5", F), ("F6", F), ("F7", F), ("F8", F), ("F9", F),
+        ("F10", F), ("F11", F), ("F12", F), ("power", F), ("DELETE", F)], 6, 13),
+    (&[("`", 0.8), ("1", 1.0), ("2", 1.0), ("3", 1.0), ("4", 1.0), ("5", 1.0), ("6", 1.0), ("7", 1.0), ("8", 1.0),
+        ("9", 1.0), ("0", 1.0), ("-", 1.0), ("=", 1.0), ("backspace", 1.55)], 6, 13),
+    (&[("TAB", 1.25), ("Q", 1.0), ("W", 1.0), ("E", 1.0), ("R", 1.0), ("T", 1.0), ("Y", 1.0), ("U", 1.0), ("I", 1.0),
+        ("O", 1.0), ("P", 1.0), ("[", 1.0), ("]", 1.0), ("\\", 1.1)], 5, 13),
+    (&[("CAPS LOCK", 1.5), ("A", 1.0), ("S", 1.0), ("D", 1.0), ("F", 1.0), ("G", 1.0), ("H", 1.0), ("J", 1.0),
+        ("K", 1.0), ("L", 1.0), (";", 1.0), ("'", 1.0), ("enter", 1.85)], 5, 12),
+    (&[("shift", 2.0), ("Z", 1.0), ("X", 1.0), ("C", 1.0), ("V", 1.0), ("B", 1.0), ("N", 1.0), ("M", 1.0),
+        (",", 1.0), (".", 1.0), ("/", 1.0), ("shift", 2.35)], 5, 11),
+    (&[("CTRL", 1.0), ("FN", 1.0), ("super", 1.0), ("ALT", 1.0), ("", 6.35), ("ALT", 1.0), ("menu", 1.0),
+        ("FN", 1.0), ("CTRL", 1.0)], 4, 6),
 ];
 
 /// Beside the main block, all in the right zone: legend, column, row.
-const CLUSTER: [(&str, f32, usize); 12] = [
-    ("calc", 0.0, 0),
-    ("omen", 1.0, 0),
-    ("pause", 2.0, 0),
-    ("ins", 0.0, 1),
-    ("home", 1.0, 1),
-    ("pg up", 2.0, 1),
-    ("del", 0.0, 2),
-    ("end", 1.0, 2),
-    ("pg dn", 2.0, 2),
-    ("↑", 1.0, 4),
-    ("←", 0.0, 5),
-    ("↓", 1.0, 5),
+#[rustfmt::skip]
+const CLUSTER: [(&str, u8, usize); 13] = [
+    ("omen", 0, 0), ("calculator", 1, 0), ("PRT SC", 2, 0),
+    ("INSERT", 0, 1), ("HOME", 1, 1), ("PG UP", 2, 1),
+    ("PAUSE", 0, 2), ("END", 1, 2), ("PG DN", 2, 2),
+    ("up", 1, 4),
+    ("left", 0, 5), ("down", 1, 5), ("right", 2, 5),
 ];
-const CLUSTER_X: f32 = 15.35;
-const WIDTH: f32 = CLUSTER_X + 3.0;
-const TOP_ROW: f32 = 0.78;
+const CLUSTER_X: f32 = MAIN + 0.1;
+/// These keys are a little narrower than letter keys.
+const CLUSTER_KEY: f32 = 0.89;
+const WIDTH: f32 = CLUSTER_X + 3.0 * CLUSTER_KEY;
+const TOP_ROW: f32 = 0.82;
 const ROWS_H: f32 = TOP_ROW + 5.0;
 /// Space between the caps, where the light comes through.
-const GAP: f32 = 0.1;
+const GAP: f32 = 0.12;
 /// The deck around the keys.
 const DECK: f32 = 0.38;
 
@@ -185,15 +85,34 @@ fn caps() -> &'static [Cap] {
                 x += w;
             }
         }
-        for (legend, x, r) in CLUSTER.into_iter().chain([("→", 2.0, 5)]) {
+        for (legend, column, r) in CLUSTER {
             let (y, h) = line(r);
-            caps.push(Cap { x: CLUSTER_X + x, y, w: 1.0, h, zone: Zone::Right, legend });
+            caps.push(Cap { x: CLUSTER_X + f32::from(column) * CLUSTER_KEY, y, w: CLUSTER_KEY, h, zone: Zone::Right, legend });
         }
         caps
     })
 }
 
-/// The deck is black on every OMEN 16, whatever the app looks like.
+/// What is printed on a key: a sign, a word or both.
+fn print(legend: &'static str) -> (Option<&'static Icon>, &'static str) {
+    match legend {
+        "power" => (Some(&icons::POWER), ""),
+        "omen" => (Some(&icons::OMEN_KEY), ""),
+        "calculator" => (Some(&icons::CALCULATOR), ""),
+        "super" => (Some(&icons::SUPER), ""),
+        "menu" => (Some(&icons::MENU_KEY), ""),
+        "up" => (Some(&icons::KEY_UP), ""),
+        "down" => (Some(&icons::KEY_DOWN), ""),
+        "left" => (Some(&icons::KEY_LEFT), ""),
+        "right" => (Some(&icons::KEY_RIGHT), ""),
+        "shift" => (Some(&icons::KEY_UP), "SHIFT"),
+        "backspace" => (Some(&icons::KEY_LEFT), "BACKSPACE"),
+        "enter" => (Some(&icons::KEY_RETURN), "ENTER"),
+        word => (None, word),
+    }
+}
+
+/// The deck is dark on most of these laptops, whatever the app looks like.
 fn plate() -> Color {
     Color::srgb(0x0e0e0f)
 }
@@ -257,7 +176,7 @@ impl Keyboard {
             .radius(u * 0.3)
             .fill(plate())
             .role("img")
-            .label("The keyboard with its four lighting zones")
+            .label("The keyboard, lit like the real one")
             .cursor(Cursor::Pointer)
             .on_drag(move |s: &mut App, d: &mut Drag, _: &mut Tx| {
                 if d.phase == Phase::Down
@@ -268,23 +187,35 @@ impl Keyboard {
             })
             .child(whole(canvas_with_live(&self.rev, light)).key("light"))
             .child(whole(keycaps).key("caps"));
-        let font = TextStyle::new((u * 0.25).clamp(7.0, 11.0), 500.0).lh((u * 0.3).max(9.0));
         for (i, cap) in caps().iter().enumerate() {
             let color = &self.legends[cap.zone as usize];
-            let legend = match cap.legend {
-                "" => continue,
-                "omen" => icon(&icons::DIAMOND, u * 0.42).live_text_color(color),
-                word => text(word).font(font).live_text_color(color),
+            let (sign, word) = print(cap.legend);
+            let wide = cap.w > 1.2 && !cap.legend.is_empty();
+            let size = match word.chars().count() {
+                1 => 0.31,
+                _ if word.starts_with('F') && word != "FN" => 0.21,
+                _ => 0.165,
             };
-            board = board.child(
-                row()
-                    .key(format!("k{i}"))
-                    .absolute((cap.x + DECK) * u, (cap.y + DECK) * u)
-                    .size(cap.w * u, cap.h * u)
-                    .center()
-                    .a11y_hidden()
-                    .child(legend),
-            );
+            let font = TextStyle::new(u * size, if size > 0.3 { 500.0 } else { 600.0 }).lh(u * size * 1.25);
+            let small = if word.is_empty() { 0.38 } else { 0.27 };
+            let sign = sign.map(|i| icon(i, u * small).live_text_color(color));
+            let word = (!word.is_empty()).then(|| text(word).font(font).live_text_color(color));
+            // Wide keys have it at the outer end, with the sign on the inside.
+            let first = cap.x == 0.0;
+            let both: [Option<El>; 2] = if first { [word, sign] } else { [sign, word] };
+            let key = row()
+                .key(format!("k{i}"))
+                .absolute((cap.x + DECK) * u, (cap.y + DECK) * u)
+                .size(cap.w * u, cap.h * u)
+                .center_y()
+                .gap(u * 0.07)
+                .a11y_hidden()
+                .children(both.into_iter().flatten());
+            board = board.child(match (wide, first) {
+                (false, _) => key.justify_center(),
+                (true, true) => key.pl(u * 0.19),
+                (true, false) => key.justify_end().pr(u * 0.19),
+            });
         }
         board
     }
@@ -338,25 +269,90 @@ fn keycaps(u: f32, chosen: Option<Zone>) -> Shape {
 mod tests {
     use super::*;
 
+    fn key(legend: &str) -> &'static Cap {
+        caps().iter().find(|c| c.legend == legend).unwrap_or_else(|| panic!("no key {legend}"))
+    }
+
+    /// The left and the right edge of keys on a photo of the real keyboard, in its pixels.
+    const PHOTO: [&[(&str, f32, f32)]; 6] = [
+        &[
+            ("ESC", 56.0, 94.0),
+            ("F1", 97.0, 137.0),
+            ("F12", 592.0, 632.0),
+            ("power", 637.0, 676.0),
+            ("DELETE", 681.0, 718.0),
+            ("omen", 732.0, 768.0),
+            ("calculator", 774.0, 809.0),
+            ("PRT SC", 815.0, 851.0),
+        ],
+        &[
+            ("`", 54.0, 87.0),
+            ("1", 91.0, 132.0),
+            ("0", 512.0, 553.0),
+            ("=", 605.0, 647.0),
+            ("backspace", 651.0, 720.0),
+            ("INSERT", 732.0, 768.0),
+            ("HOME", 774.0, 810.0),
+            ("PG UP", 816.0, 852.0),
+        ],
+        &[
+            ("TAB", 53.0, 107.0),
+            ("Q", 112.0, 153.0),
+            ("P", 537.0, 578.0),
+            ("]", 630.0, 671.0),
+            ("\\", 676.0, 720.0),
+            ("PAUSE", 732.0, 768.0),
+            ("END", 774.0, 810.0),
+            ("PG DN", 816.0, 852.0),
+        ],
+        &[("CAPS LOCK", 52.0, 117.0), ("A", 122.0, 163.0), ("L", 500.0, 541.0), ("'", 594.0, 636.0), ("enter", 640.0, 721.0)],
+        &[("shift", 51.0, 139.0), ("Z", 145.0, 186.0), ("/", 572.0, 614.0), ("up", 778.0, 814.0)],
+        &[
+            ("CTRL", 50.0, 93.0),
+            ("FN", 98.0, 139.0),
+            ("super", 144.0, 186.0),
+            ("ALT", 191.0, 233.0),
+            ("", 238.0, 538.0),
+            ("menu", 590.0, 632.0),
+            ("left", 735.0, 772.0),
+            ("down", 777.0, 814.0),
+            ("right", 820.0, 856.0),
+        ],
+    ];
+
     #[test]
-    fn rows_are_straight_and_zones_end_where_they_do_on_the_laptop() {
-        for (keys, ..) in ROWS {
-            let width: f32 = keys.iter().map(|k| k.1).sum();
-            assert!((width - 15.0).abs() < 1e-3, "{keys:?} is {width} wide");
+    fn the_keys_lie_where_they_do_on_the_laptop() {
+        // A letter key and the space beside it take 47.2 pixels of the photo, which is not quite level.
+        let pixels = |x: f32| 48.25 + x * 47.2;
+        for (r, keys) in PHOTO.into_iter().enumerate() {
+            for &(legend, left, right) in keys {
+                let c = key(legend);
+                let (l, r_) = (pixels(c.x + GAP / 2.0), pixels(c.x + c.w - GAP / 2.0));
+                assert!((l - left).abs() < 6.0 && (r_ - right).abs() < 6.0, "{legend:?} lies at {l} to {r_}, not at {left} to {right}");
+                assert_eq!(c.y, if r == 0 { 0.0 } else { TOP_ROW + r as f32 - 1.0 }, "{legend:?}");
+            }
         }
-        let zone = |legend: &str| caps().iter().find(|c| c.legend == legend).map(|c| c.zone);
+        assert_eq!(caps().len(), 15 + 14 + 14 + 13 + 12 + 9 + 13);
+        for legend in ["shift", "CTRL", "FN", "ALT"] {
+            assert_eq!(caps().iter().filter(|c| c.legend == legend).count(), 2, "{legend}");
+        }
+    }
+
+    #[test]
+    fn zones_end_where_they_do_on_the_laptop() {
         for (last, first, (a, b)) in [
-            ("f5", "f6", (Zone::Left, Zone::Centre)),
+            ("F5", "F6", (Zone::Left, Zone::Centre)),
             ("5", "6", (Zone::Left, Zone::Centre)),
             ("R", "T", (Zone::Left, Zone::Centre)),
             ("F", "G", (Zone::Left, Zone::Centre)),
             ("V", "B", (Zone::Left, Zone::Centre)),
-            ("f12", "prt sc", (Zone::Centre, Zone::Right)),
+            ("F12", "power", (Zone::Centre, Zone::Right)),
             ("=", "backspace", (Zone::Centre, Zone::Right)),
             ("]", "\\", (Zone::Centre, Zone::Right)),
             ("'", "enter", (Zone::Centre, Zone::Right)),
+            ("", "menu", (Zone::Centre, Zone::Right)),
         ] {
-            assert_eq!((zone(last), zone(first)), (Some(a), Some(b)), "{last} {first}");
+            assert_eq!((key(last).zone, key(first).zone), (a, b), "{last} {first}");
         }
         assert_eq!(caps().iter().filter(|c| c.zone == Zone::Wasd).count(), 4);
     }
@@ -364,9 +360,9 @@ mod tests {
     #[test]
     fn a_press_finds_the_zone_of_its_key() {
         assert_eq!(zone_at(0.5, 0.3), Some(Zone::Left));
-        assert_eq!(zone_at(2.9, TOP_ROW + 1.5), Some(Zone::Wasd));
+        assert_eq!(zone_at(2.7, TOP_ROW + 1.5), Some(Zone::Wasd));
         assert_eq!(zone_at(WIDTH - 0.5, ROWS_H - 0.5), Some(Zone::Right));
-        assert_eq!(zone_at(15.1, 2.0), None, "between the blocks");
+        assert_eq!(zone_at(CLUSTER_X - 0.05, 2.0), None, "between the blocks");
         assert_eq!(zone_at(-1.0, 2.0), None);
     }
 
