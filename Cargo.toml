@@ -9,10 +9,24 @@ rust-version = "1.99"
 license = "MIT"
 
 # Every Rune crate must come from one URL and one revision, or Cargo builds two copies of it.
-# This is the revision OpenCode Desktop ships.
+# This is the revision OpenCode Desktop ships. Rune's defaults hold video, PDF, spell checking and
+# more, so only what the window uses is switched on.
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba", default-features = false, features = [
+    "accessibility",
+    "autohint",
+    "cpu-boot",
+    "dbus",
+    "desktop-shell",
+    "layer-effects",
+    "partial-damage",
+    "retained-paint",
+    "svg",
+    "text-edit",
+    "tt-hinting",
+    "x11",
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba", default-features = false, features = ["extra-widgets", "shell-layout"] }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
 
 omen-core = { path = "crates/omen-core" }
@@ -26,3 +40,8 @@ missing_debug_implementations = "warn"
 unwrap_used = "warn"
 todo = "deny"
 dbg_macro = "deny"
+
+# What is installed. "fat" would need some 10 GB of memory and the better part of an hour.
+[profile.release]
+lto = "thin"
+strip = "symbols"

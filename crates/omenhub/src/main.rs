@@ -3,6 +3,7 @@
 mod app;
 mod desktop;
 mod feed;
+mod gpu;
 mod history;
 mod hypr;
 mod icons;
@@ -21,8 +22,9 @@ fn main() {
     if omen_hw::serve_gpu_helper() {
         return;
     }
+    gpu::choose();
     // Snapshots run beside an open window; a second window does not.
-    let snapshot = cfg!(debug_assertions) && std::env::args().len() > 1;
+    let snapshot = cfg!(feature = "pictures") && std::env::args().len() > 1;
     if snapshot || rune::single_instance(ID) {
         app::window().run();
     }

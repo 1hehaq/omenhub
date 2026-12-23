@@ -17,7 +17,7 @@ use rune_kit::{Button, ButtonVariant, Callout, ControlSize, SegmentedControl};
 pub use lighting::zone_color;
 
 use crate::app::{App, Page, Service};
-use crate::icons;
+use crate::{desktop, icons};
 use crate::link::Absence;
 use crate::now::Value;
 use crate::theme::{Look, NUMBER, NUMBER_MEDIUM, SECTION};
@@ -64,6 +64,9 @@ fn notices(s: &App, look: &Look) -> Vec<El> {
                 .action(start_service(s, look)),
         };
         notices.push(callout.build(k).key("absent"));
+    } else if !s.status.module {
+        let why = s.status.module_note.as_deref().unwrap_or("Fans, lighting and power limits can only be watched.");
+        notices.push(Callout::neutral().title("The kernel module is not loaded").description(why).build(k).key("module"));
     }
     notices
 }
@@ -75,7 +78,7 @@ fn start_service(s: &App, look: &Look) -> El {
         .control_size(ControlSize::Small)
         .disabled(s.busy)
         .on_press(|s: &mut App| {
-            s.run(|| crate::desktop::command("systemctl", &["enable", "--now", "omenhubd.service"]));
+            s.run(|| desktop::command("systemctl", &["start", desktop::SERVICE]));
         })
         .build(look.k)
 }

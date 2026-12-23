@@ -117,7 +117,7 @@ fn fans(s: &App, look: &Look) -> El {
             .key(name.to_owned())
             .items_center()
             .gap(8.0)
-            .child(s.rotors[i].view(look, 68.0))
+            .child(s.rotors[i].view(look, 68.0, s.on_battery()))
             .child(s.readouts.text(value, READOUT).color(k.c.text_base))
             .child(text(name).font(k.ty.small).color(k.c.text_muted).mt(-6.0))
     };

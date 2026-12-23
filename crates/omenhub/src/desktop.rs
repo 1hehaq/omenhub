@@ -1,5 +1,6 @@
-//! The two places where the desktop can call omenhub: the OMEN key and the theme. Nothing is
-//! touched until the user switches one on, and switching it off takes out exactly what was put in.
+//! What omenhub has to do with the desktop and the system around it. There are two places where the
+//! desktop can call it: the OMEN key and the theme. Nothing is touched until the user switches one
+//! on, and switching it off takes out exactly what was put in.
 
 use std::fs;
 use std::io;
@@ -27,6 +28,19 @@ const SCRIPT: &str = "\
 color=$(cat \"$HOME/.local/state/omarchy/current/theme/keyboard.rgb\" 2>/dev/null) || exit 0
 exec omenctl light static \"$color\"
 ";
+
+pub const SERVICE: &str = "omenhubd.service";
+
+/// Whether the service is on this laptop at all.
+pub fn installed(root: &Path) -> bool {
+    ["usr/lib/systemd/system", "etc/systemd/system"].iter().any(|dir| root.join(dir).join(SERVICE).exists())
+}
+
+/// Whether the service starts with the laptop, or `None` if there is none.
+pub fn at_boot(root: &Path) -> Option<bool> {
+    let wanted = root.join("etc/systemd/system/multi-user.target.wants").join(SERVICE);
+    installed(root).then(|| wanted.is_symlink())
+}
 
 /// For each [`Hook`], whether it is in place, or `None` where this desktop has no such thing.
 pub fn hooks() -> [Option<bool>; 2] {
@@ -142,6 +156,21 @@ mod tests {
         assert_eq!(omen_key(&home.0), Some(true));
         bind(&home.0, false).expect("unbind");
         assert_eq!(fs::read_to_string(bindings(&home.0)).expect("read"), mine);
+    }
+
+    #[test]
+    fn whether_the_service_starts_with_the_laptop() {
+        let root = Home::new("boot");
+        assert_eq!(at_boot(&root.0), None, "not installed");
+        for dir in ["usr/lib/systemd/system", "etc/systemd/system/multi-user.target.wants"] {
+            fs::create_dir_all(root.0.join(dir)).expect("create");
+        }
+        fs::write(root.0.join("usr/lib/systemd/system/omenhubd.service"), "").expect("write");
+        assert_eq!(at_boot(&root.0), Some(false));
+        // As systemctl makes it: a link that is right on the laptop, not in this directory.
+        let link = root.0.join("etc/systemd/system/multi-user.target.wants/omenhubd.service");
+        std::os::unix::fs::symlink("/usr/lib/systemd/system/omenhubd.service", link).expect("link");
+        assert_eq!(at_boot(&root.0), Some(true));
     }
 
     #[test]

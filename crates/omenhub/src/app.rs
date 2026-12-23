@@ -1,7 +1,7 @@
 //! The window and its state.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use omen_core::wire::{self, Report, Request};
 use omen_core::{Effect, Gpu, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
 use omen_hw::{Charge, Machine, Output, Root, outputs};
-use rune::{AppSpec, Cx, El, KeyEvent, Tx, Waker, col, row};
-use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar, is_sidebar_toggle};
+use rune::{AppSpec, Cx, El, KeyEvent, PrewarmEffects, Tx, Waker, col, row};
+use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{ColorInputState, ControlSize, Hsv, Kit};
 use rune_theme_opencode::icons as ic;
 
@@ -90,7 +90,7 @@ impl Page {
 /// Whether there is a service to ask for things.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Service {
-    /// Nothing heard yet.
+    /// Nothing heard yet, or not the settings.
     #[default]
     Calling,
     Here,
@@ -149,6 +149,8 @@ pub struct App {
     pub monitors: Option<Vec<Monitor>>,
     pub outputs: Vec<Output>,
     pub hooks: [Option<bool>; 2],
+    /// Whether the service starts with the laptop.
+    pub at_boot: Option<bool>,
     /// The wiring the user is being asked about.
     pub asking: Option<Mux>,
     /// Something started by a button is still running.
@@ -204,6 +206,7 @@ impl App {
             monitors: None,
             outputs: Vec::new(),
             hooks: [None; 2],
+            at_boot: None,
             asking: None,
             busy: false,
             service: Service::default(),
@@ -264,6 +267,7 @@ impl App {
                 self.monitors = hypr::monitors();
                 self.outputs = outputs(&Root::default());
             }
+            Page::Settings => self.at_boot = desktop::at_boot(Path::new("/")),
             _ => {}
         }
     }
@@ -335,7 +339,7 @@ impl App {
     pub fn hear(&mut self, news: News) -> bool {
         match news {
             News::Connected => {
-                self.service = Service::Here;
+                self.service = Service::Calling;
                 self.outbox.connected();
                 self.feed.alone(false);
             }
@@ -346,9 +350,12 @@ impl App {
                 self.feed.alone(true);
             }
             News::Report(Report::Settings(settings)) => {
+                // Not before: a change sends all settings, so it has to start from the saved ones.
+                self.service = Service::Here;
                 // While something of ours is on its way, theirs is the older one.
                 if !self.outbox.is_ahead() && !self.editing && self.settings != settings {
                     self.settings = settings;
+                    self.show_color();
                     return true;
                 }
             }
@@ -398,7 +405,7 @@ impl App {
         self.editor.refresh();
         let rpm = self.now.fan_rpm.unwrap_or_default();
         for (rotor, rpm) in self.rotors.iter_mut().zip(rpm) {
-            rotor.turn(rpm);
+            rebuild |= rotor.follow(rpm);
         }
         rebuild
     }
@@ -427,6 +434,7 @@ impl App {
     pub fn edit(&mut self, f: impl FnOnce(&mut Settings)) {
         f(&mut self.settings);
         self.editing = true;
+        self.show_color();
     }
 
     /// Tells the service what was edited.
@@ -438,9 +446,22 @@ impl App {
     /// Goes on colouring another zone, from the colour it has.
     pub fn pick_zone(&mut self, zone: Option<Zone>) {
         self.zone = zone;
-        let color = pages::zone_color(&self.settings.lighting.unwrap_or_default(), zone);
-        self.hsv = Hsv::from_srgb8([color.r, color.g, color.b]).keep_hue(self.hsv);
-        self.typed.sync(self.hsv);
+        self.show_color();
+    }
+
+    /// Lets the colour picker show the colour of its zone, whoever set it. If it does already it is
+    /// left alone, because it knows a hue that black and grey have none of.
+    fn show_color(&mut self) {
+        let color = pages::zone_color(&self.settings.lighting.unwrap_or_default(), self.zone);
+        let color = [color.r, color.g, color.b];
+        if self.hsv.to_srgb8() != color {
+            self.hsv = Hsv::from_srgb8(color).keep_hue(self.hsv);
+            self.typed.sync(self.hsv);
+        }
+    }
+
+    pub fn on_battery(&self) -> bool {
+        self.now.sample.on_ac == Some(false)
     }
 
     pub fn battery_is_low(&self) -> bool {
@@ -487,11 +508,20 @@ pub fn spec() -> AppSpec<App> {
 }
 
 pub fn window() -> rune::App<App> {
-    rune::App::new(spec()).app_id(crate::ID).on_visibility(|s, visible, _| s.show(visible)).trim_c_heap_at_rest(true)
+    rune::App::new(spec())
+        .app_id(crate::ID)
+        .on_visibility(|s, visible, _| s.show(visible))
+        // The fans turn all the time. Under the pointer everything runs at the display's own rate.
+        .ambient_fps(crate::ui::rotor::FPS)
+        .unfocused_fps(crate::ui::rotor::FPS_ASIDE)
+        .frame_latency(1)
+        .prewarm_effects(PrewarmEffects::NONE)
+        .release_gpu_when_minimized(Duration::from_secs(30))
+        .trim_c_heap_at_rest(true)
 }
 
 fn on_key(s: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if is_sidebar_toggle(event) {
+    if event.is_command('b') {
         s.sidebar.toggle();
         return true;
     }
@@ -567,4 +597,70 @@ fn brand(k: &Kit) -> El {
         .center_y()
         .child(rune::icon(&icons::OMEN, 20.0))
         .child(col().child(rune::text("omenhub").font(k.ty.body_medium).color(k.c.text_base)))
+}
+
+#[cfg(test)]
+mod tests {
+    use omen_core::{Lighting, Rgb};
+
+    use super::*;
+
+    const GREEN: Rgb = Rgb::new(0x20, 0xc0, 0x40);
+
+    /// The first words of every connection.
+    fn connected() -> App {
+        let mut s = App::new(Machine::default(), Prefs::default());
+        s.hear(News::Connected);
+        s.hear(News::Report(Report::Done(Ok(()))));
+        s
+    }
+
+    fn lit(color: Rgb) -> Settings {
+        Settings { lighting: Some(Lighting { colors: [color; 4], ..Lighting::default() }), ..Settings::default() }
+    }
+
+    fn picked(s: &App) -> Rgb {
+        let [r, g, b] = s.hsv.to_srgb8();
+        Rgb::new(r, g, b)
+    }
+
+    #[test]
+    fn the_colour_picker_shows_the_colour_the_keyboard_has() {
+        let mut s = connected();
+        s.hear(News::Report(Report::Settings(lit(GREEN))));
+        assert_eq!(picked(&s), GREEN, "from the service");
+        s.change(|settings| settings.lighting = None);
+        s.change(|settings| settings.lighting = Some(Lighting::default()));
+        assert_eq!(picked(&s), Lighting::default().colors[Zone::Left as usize], "switched off and on");
+    }
+
+    #[test]
+    fn the_colour_picker_remembers_the_hue_that_black_forgets() {
+        let mut s = connected();
+        let dark = Hsv::new(120.0, 1.0, 0.0);
+        s.hsv = dark;
+        s.change(|settings| *settings = lit(Rgb::new(0, 0, 0)));
+        assert_eq!(s.hsv, dark);
+    }
+
+    #[test]
+    fn nothing_can_be_changed_before_the_saved_settings_are_known() {
+        let mut s = connected();
+        assert_ne!(s.service, Service::Here, "a change now would replace them all with the defaults");
+        s.hear(News::Report(Report::Settings(lit(GREEN))));
+        assert_eq!(s.service, Service::Here);
+        s.change(|settings| settings.battery.limit = Some(80));
+        assert_eq!(s.settings.lighting, lit(GREEN).lighting);
+    }
+
+    #[test]
+    fn what_a_hand_is_moving_does_not_jump_back() {
+        let mut s = connected();
+        s.edit(|settings| *settings = lit(GREEN));
+        assert!(!s.hear(News::Report(Report::Settings(Settings::default()))));
+        assert_eq!(s.settings, lit(GREEN));
+        s.commit();
+        assert!(!s.hear(News::Report(Report::Settings(Settings::default()))), "it is still on its way");
+        assert_eq!(s.settings, lit(GREEN));
+    }
 }

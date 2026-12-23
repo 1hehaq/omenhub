@@ -14,6 +14,8 @@ use omen_core::wire::{Report, Request};
 use omen_core::{Mux, Profile, Settings};
 use rune::Waker;
 
+use crate::desktop::installed;
+
 /// How long to leave an absent service alone before the next look.
 const RETRY: Duration = Duration::from_secs(2);
 
@@ -106,7 +108,7 @@ impl Link {
                     Absence::Stopped
                 }
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => Absence::Forbidden,
-                Err(e) if e.kind() == ErrorKind::NotFound && !installed() => Absence::Missing,
+                Err(e) if e.kind() == ErrorKind::NotFound && !installed(Path::new("/")) => Absence::Missing,
                 Err(_) => Absence::Stopped,
             };
             let shared = self.lock();
@@ -138,10 +140,6 @@ impl Link {
         self.lock().stream = None;
         true
     }
-}
-
-fn installed() -> bool {
-    ["/usr/lib/systemd/system", "/etc/systemd/system"].iter().any(|d| Path::new(d).join("omenhubd.service").exists())
 }
 
 /// Requests waiting for the service to finish the one before. Only the newest of a kind is worth

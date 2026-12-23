@@ -218,6 +218,9 @@ fn set(look: &Look, name: &'static str, colors: [Rgb; 4], chosen: bool, able: bo
     for (i, (c, w)) in [(left, 0.5), (wasd, 1.0), (left, 0.5), (centre, 2.0), (right, 1.2)].into_iter().enumerate() {
         stripes = stripes.child(el().key(format!("s{i}")).grow(w).h_full().fill(color(c)));
     }
+    // White would be lost on a light card, and black on a dark one.
+    let edge = el().key("edge").absolute(0.0, 0.0).size(72.0, 22.0).radius(5.0).border(1.0, k.c.border_muted);
+    let stripes = stripes.child(edge);
     let chip = row()
         .key(name)
         .h(40.0)
@@ -240,6 +243,5 @@ fn set(look: &Look, name: &'static str, colors: [Rgb; 4], chosen: bool, able: bo
     }
     chip.cursor(Cursor::Pointer).on_press(move |s: &mut App| {
         s.change(|settings| settings.lighting.get_or_insert_default().colors = colors);
-        s.pick_zone(s.zone);
     })
 }

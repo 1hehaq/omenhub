@@ -1,17 +1,18 @@
 //! Named states for snapshots and tests: this laptop, as it was measured in a few situations.
-//! Only in debug builds; the released app shows nothing that was not read from the machine.
+//! Only with the feature `pictures`; the app that is installed shows nothing that was not read from
+//! the machine.
 
 use crate::app::App;
 
 pub type Scene = (&'static str, fn(&mut App));
 
-#[cfg(not(any(debug_assertions, test)))]
+#[cfg(not(any(feature = "pictures", test)))]
 pub const SCENES: &[Scene] = &[];
 
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(feature = "pictures", test))]
 pub use sample::SCENES;
 
-#[cfg(any(debug_assertions, test))]
+#[cfg(any(feature = "pictures", test))]
 pub mod sample {
     use omen_core::{Caps, Effect, FanMode, FanState, Gpu, GpuSample, Lighting, Mux, Profile, Rgb, Settings, Status, Tuning};
     use omen_hw::{Battery, Charge, Core, Igpu, Machine, Maker, Memory, Output, Rates, Sample, Temperatures};
@@ -28,6 +29,12 @@ pub mod sample {
         ("overview-alone", |s| {
             idle(s);
             s.service = Service::Absent(Absence::Missing);
+        }),
+        ("overview-bare", |s| {
+            idle(s);
+            s.status.module = false;
+            s.status.module_note = Some("The headers of the kernel 7.3.10-5-omarchy are not installed.".into());
+            s.status.caps = Caps { profile: true, mux: true, ..Caps::default() };
         }),
         ("performance", |s| on(s, Page::Performance)),
         ("cooling", |s| on(s, Page::Cooling)),
@@ -103,6 +110,7 @@ pub mod sample {
         s.theme = Some(Rgb::new(0xf3, 0x8d, 0x70));
         s.pick_zone(None);
         s.hooks = [Some(true), Some(false)];
+        s.at_boot = Some(true);
         let output = |name: &str| Output { name: name.into(), gpu: Maker::Amd };
         s.outputs = vec![output("eDP-1"), output("DP-1")];
         let mode = |rate| Mode { width: 1920, height: 1080, rate };

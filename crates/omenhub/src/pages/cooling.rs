@@ -67,7 +67,7 @@ fn now(s: &App, look: &Look, width: f32) -> El {
                     .child(text("rpm").font(k.ty.small).color(k.c.text_faint)),
             )
             .child(crate::ui::gauge::bar(k, s.readouts.level(level), curve::ink(look, i)).mt(6.0));
-        row().key(name.to_owned()).grow(1.0).w(0.0).min_w(0.0).gap(18.0).center_y().child(s.rotors[i].view(look, 96.0)).child(numbers)
+        row().key(name.to_owned()).grow(1.0).w(0.0).min_w(0.0).gap(18.0).center_y().child(s.rotors[i].view(look, 96.0, s.on_battery())).child(numbers)
     };
     let (glyph, ink, title, about) = why(s, look);
     let state = row()

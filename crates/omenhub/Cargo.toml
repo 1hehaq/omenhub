@@ -10,8 +10,13 @@ description = "Control panel for HP OMEN 16 laptops on Linux"
 omen-core = { workspace = true }
 omen-hw = { workspace = true }
 rune = { workspace = true }
-rune-kit = { workspace = true, features = ["extra-widgets"] }
+rune-kit = { workspace = true }
 rune-theme-opencode = { workspace = true }
+
+[features]
+# Draws any page to a file, from readings that are written down in `scenes.rs`:
+# cargo run -p omenhub --features pictures -- --snap page.png --scene cooling
+pictures = ["rune/devtools"]
 
 [lints]
 workspace = true

@@ -384,7 +384,9 @@ pub fn chart(s: &App, look: &'static Look, id: ChartId, end: Option<El>) -> El {
         let (history, shown) = (chart.history.clone(), chart.shown.clone());
         move |size: [f32; 2], scale: f32, shape: Shape| paint(plot, &history.borrow(), &shown, look, size, scale, shape)
     };
-    let surface = canvas_with_live(&chart.rev, painter).w_full().h(HEIGHT);
+    // Drawn once for each reading, and a picture in between: the lines are thousands of pieces,
+    // which the window would otherwise go through for every step of the turning fans.
+    let surface = canvas_with_live(&chart.rev, painter).w_full().h(HEIGHT).cache();
     // The line comes in from before the left edge.
     let surface = el().key("lines").w_full().h(HEIGHT).clip_x().child(surface);
     let area = el()

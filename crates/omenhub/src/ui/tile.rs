@@ -68,7 +68,7 @@ impl Spark {
             }
             shape
         };
-        let surface = canvas_with_live(&self.rev, paint).w_full().h(HEIGHT);
+        let surface = canvas_with_live(&self.rev, paint).w_full().h(HEIGHT).cache();
         el().key("spark").w_full().h(HEIGHT).clip_x().a11y_hidden().child(surface)
     }
 }

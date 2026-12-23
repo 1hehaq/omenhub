@@ -106,8 +106,20 @@ fn service(s: &App, look: &Look) -> El {
     } else {
         state(false, &format!("{} is not supported", s.machine.board))
     };
+    let at_boot = Switch::new(s.at_boot == Some(true))
+        .key("at-boot")
+        .label("Start with the laptop")
+        .hide_label()
+        .disabled(s.at_boot.is_none() || s.busy)
+        .on_toggle(|s: &mut App| {
+            let verb = if s.at_boot == Some(true) { "disable" } else { "enable" };
+            // Without the reload it asks for the password once, not twice.
+            s.run(move || desktop::command("systemctl", &["--no-reload", verb, desktop::SERVICE]));
+        })
+        .build(k);
     list(k, "service", [
         setting(k, "running", "omenhub service", "Drives the fans, the light and the limits, also while this window is closed.", running),
+        setting(k, "at-boot", "Start with the laptop", "While this is off, any restart gives you the laptop as it was without omenhub.", at_boot),
         setting(k, "module", "Kernel module", "Talks to the laptop's firmware. Without it only the profile and the graphics switch can be set.", module),
         setting(k, "board", "Mainboard", "Fans and power are only touched on boards omenhub knows.", board),
     ])
