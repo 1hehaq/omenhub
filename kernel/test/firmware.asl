@@ -1,9 +1,13 @@
 /*
- * An imitation of the BIOS interface of board 8BCD, for testing the omenhub module in QEMU.
+ * An imitation of the BIOS interface of an OMEN, for testing the omenhub module in QEMU.
  *
  * Written from docs/protocol.md, not from HP's tables. It keeps the state a request changes,
  * refuses what the real firmware refuses, aborts on an empty request as the real one does, and
- * prints every request to a debug port so the test can see exactly what was asked.
+ * prints every request to a debug port so the test can see exactly what was asked. What it
+ * leaves out is time: the real one goes by its own fan curve again after two minutes.
+ *
+ * As it is, it is board 8BCD. NO_LIGHTING leaves out the keyboard, ONE_ZONE makes it one that
+ * has a single colour and is lit at 60 %.
  */
 DefinitionBlock ("", "SSDT", 2, "OMHUB", "FAKE8BCD", 1)
 {
@@ -36,12 +40,16 @@ DefinitionBlock ("", "SSDT", 2, "OMHUB", "FAKE8BCD", 1)
                 0x41, 0x41, 0x01, 0x02
             })
 
-            /* What the fans do now, and what the firmware's own curve would do */
+            /* What the fans do now, and whether software may say so */
             Name (FANC, 26)
             Name (FANG, 29)
-            Name (BYBI, One)
+            Name (BYSW, Zero)
             Name (GPUP, Buffer (4) { 0x00, 0x01, 0x01, 0x57 })
             Name (CHRG, Zero)
+#ifdef ONE_ZONE
+            Name (BLIT, 0xBC)
+            Name (CTAB, Buffer (128) { 0x01, 0x12, 0x34, 0x56 })
+#else
             Name (BLIT, 0xE4)
             Name (CTAB, Buffer (128)
             {
@@ -49,6 +57,7 @@ DefinitionBlock ("", "SSDT", 2, "OMHUB", "FAKE8BCD", 1)
                 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 0xFA, 0xFA, 0x0F, 0x0F, 0xFA, 0x84, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xFF
             })
+#endif
 
             Method (WMAA, 3, Serialized)
             {
@@ -112,13 +121,9 @@ DefinitionBlock ("", "SSDT", 2, "OMHUB", "FAKE8BCD", 1)
                 {
                     Switch (ToInteger (TYPE))
                     {
-                        Case (0x10) { CODE = Zero Local7 [8] = 2 }
-                        Case (0x1A)
-                        {
-                            CODE = Zero
-                            BYBI = BYT2
-                            If (BYT2) { FANC = 26 FANG = 29 }
-                        }
+                        Case (0x10) { CODE = Zero Local7 [8] = 2 BYSW = One }
+                        /* It only looks at the lowest bit of the mode. */
+                        Case (0x1A) { CODE = Zero }
                         Case (0x21)
                         {
                             CODE = Zero
@@ -145,7 +150,7 @@ DefinitionBlock ("", "SSDT", 2, "OMHUB", "FAKE8BCD", 1)
                         Case (0x27)
                         {
                             CODE = Zero
-                            If (BYT0) { FANC = 62 FANG = 64 }
+                            If ((BYT0 && BYSW)) { FANC = 62 FANG = 65 }
                         }
                         Case (0x28) { CODE = Zero Local7 [8] = 0x18 }
                         Case (0x29) { CODE = Zero }
@@ -153,7 +158,7 @@ DefinitionBlock ("", "SSDT", 2, "OMHUB", "FAKE8BCD", 1)
                         Case (0x2E)
                         {
                             CODE = Zero
-                            If (!BYBI) { FANC = BYT0 FANG = BYT1 }
+                            If (BYSW) { FANC = BYT0 FANG = BYT1 }
                         }
                         Case (0x2F)
                         {

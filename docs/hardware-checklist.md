@@ -4,11 +4,13 @@ Everything else is tested without touching the hardware. These steps are not, so
 order of risk, and each one says what to expect and when to stop. Do them in this order after changing
 the kernel module, and once for every new BIOS version.
 
-Results are for the OMEN 16-xd0xxx, board `8BCD`. A step without a result has not been done.
+Results are for the OMEN 16-xd0xxx, board `8BCD`. A step without a result has not been done. On
+another model this is also the way to find out whether its controls do what they should; please
+[tell us](https://github.com/1hehaq/omenhub/issues) how it went.
 
 | | Step | Expect | Stop if | Result, BIOS F.25 |
 |---|---|---|---|---|
-| 0 | `sudo tools/dump-firmware.sh <dir>`, disassemble `DSDT.aml` with `iasl -d`, and compare method `WMAA` with `kernel/test/firmware.asl` for every command in [protocol.md](protocol.md) | the same commands, sizes and meanings | a command omenhub uses does something else | |
+| 0 | `sudo tools/dump-firmware.sh <dir>`, disassemble `DSDT.aml` with `iasl -d`, and compare method `WMAA` with `kernel/test/firmware.asl` for every command in [protocol.md](protocol.md) | the same commands, sizes and meanings | a command omenhub uses does something else | done: every command does what it should and none writes to a flash chip. What was new is in protocol.md: the third byte of `0x1A` means nothing, the first byte of the colour table names its layout, and the backlight's value holds a brightness |
 | 1 | `sudo systemctl start omenhubd`, then `journalctl -b -n 30`. With its first settings the service only looks | "Loaded for the kernel", nothing new from ACPI | an error, or the desktop stutters | as expected, loaded after 2.7 s |
 | 2 | `cat` every file in `/sys/devices/platform/omenhub/` | speeds like those in `sensors`, `firmware`, two temperatures between 20 and 60, `auto` | a value makes no sense | as expected |
 | 3 | `omenctl light static ff0000 00ff00 0000ff ffffff` | left red, WASD green, centre blue, right white | the light flickers or a key other than the light changes | one colour for the whole keyboard works, the order of the zones is still to be looked at |

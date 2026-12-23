@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Boots the kernel in QEMU with an emulated 8BCD firmware. Three machines test the module: the
-# real board, another board, and one without a keyboard light. A fourth runs the service on top
-# of it. All run side by side. Needs qemu, iasl, gcc, cpio and cargo; changes nothing on this
-# machine.
+# Boots the kernel in QEMU with an emulated firmware. These machines test the module, and the
+# last one the service on top of it. All run side by side.
+#   all       board 8BCD
+#   dark      the same without a keyboard light
+#   known     an OMEN whose fans hp-wmi drives with the same commands
+#   other     an OMEN nobody has tried, with a one-colour keyboard
+#   pavilion  another laptop by HP, which the module leaves alone
+#   desktop   an OMEN that is no laptop, which it leaves alone, too
+#   service   board 8BCD with the service
+# Needs qemu, iasl, gcc, cpio and cargo; changes nothing on this machine.
 #
-# Usage: run.sh [all|board|dark|service]...    only these machines
+# Usage: run.sh [MACHINE]...    only these machines
 # KEEP=<directory> saves what the machines printed.
 set -euo pipefail
 
@@ -13,7 +19,7 @@ kernel=${KERNEL:-$(uname -r)}
 modules=/usr/lib/modules/$kernel
 iasl=${IASL:-iasl}
 chosen=("$@")
-((${#chosen[@]})) || chosen=(all board dark service)
+((${#chosen[@]})) || chosen=(all dark known other pavilion desktop service)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -51,20 +57,26 @@ done
 
 "$iasl" -p "$work/full" "$here/firmware.asl" >"$work/iasl.log" 2>&1 || { cat "$work/iasl.log"; exit 1; }
 "$iasl" -D NO_LIGHTING -p "$work/dark" "$here/firmware.asl" >/dev/null 2>&1
+"$iasl" -D ONE_ZONE -p "$work/single" "$here/firmware.asl" >/dev/null 2>&1
+
+# The chassis as the BIOS describes it: a notebook or a tower. QEMU has no option for that.
+printf '\x03\x0d\x00\x03\x01\x0a\x00\x00\x00\x03\x03\x03\x03HP\0\0' >"$work/notebook.smbios"
+printf '\x03\x0d\x00\x03\x01\x07\x00\x00\x00\x03\x03\x03\x03HP\0\0' >"$work/tower.smbios"
 
 # ---- the machines ----
 
 accel=(-accel tcg)
 [[ -w /dev/kvm ]] && accel=(-accel kvm -cpu host)
 
-# boot <name> <initramfs> <firmware> <board>
+# boot <name> <initramfs> <firmware> <board> <product> [chassis]
 boot() {
   local code=0
-  timeout 55 qemu-system-x86_64 -machine q35 "${accel[@]}" -smp 4 -m 512 -nodefaults -no-reboot -display none \
+  timeout 55 qemu-system-x86_64 -machine q35 "${accel[@]}" -smp 4 -m 384 -nodefaults -no-reboot -display none \
     -kernel "$modules/vmlinuz" -initrd "$work/$2.initramfs" \
     -append "console=ttyS0 quiet loglevel=5 panic=-1 no_console_suspend omentest=$1" \
     -acpitable "file=$work/$3.aml" \
-    -smbios "type=1,manufacturer=HP" -smbios "type=2,manufacturer=HP,product=$4" \
+    -smbios "type=1,manufacturer=HP,product=$5" -smbios "type=2,manufacturer=HP,product=$4" \
+    -smbios "file=$work/${6:-notebook}.smbios" \
     -serial "file:$work/$1.log" \
     -chardev "file,id=firmware,path=$work/$1.requests" -device isa-debugcon,iobase=0x5f0,chardev=firmware \
     -device isa-debug-exit,iobase=0x5f4 \
@@ -74,10 +86,13 @@ boot() {
 }
 for name in "${chosen[@]}"; do
   case $name in
-    all) boot all module full 8BCD & ;;
-    board) boot board module full 8A15 & ;;
-    dark) boot dark module dark 8BCD & ;;
-    service) boot service service full 8BCD & ;;
+    all) boot all module full 8BCD "OMEN by HP Gaming Laptop 16-xd0xxx" & ;;
+    dark) boot dark module dark 8BCD "OMEN by HP Gaming Laptop 16-xd0xxx" & ;;
+    known) boot known module full 8A44 "OMEN by HP Laptop" & ;;
+    other) boot other module single 8A15 "OMEN by HP Laptop" & ;;
+    pavilion) boot pavilion module full 8A1F "HP Pavilion Laptop" & ;;
+    desktop) boot desktop module full 8A2C "OMEN by HP Gaming Desktop" tower & ;;
+    service) boot service service full 8BCD "OMEN by HP Gaming Laptop 16-xd0xxx" & ;;
     *) echo "there is no machine \"$name\"" >&2; exit 2 ;;
   esac
 done
@@ -102,6 +117,16 @@ $(tail -n 15 "$work/$name.txt" "$work/$name.qemu")}"
   fi
 done
 
+# A thermal mode has another number on every board, so it only goes to boards it is known for.
+if [[ -e $work/other.requests ]]; then
+  if grep -q '^8 1A' "$work/other.requests" || ! grep -q '^8 2E' "$work/other.requests"; then
+    status=1
+    echo "FAILED: the board nobody has tried was sent a thermal mode, or no fan speeds"
+  else
+    echo "the board nobody has tried got its fan speeds and no thermal mode"
+  fi
+fi
+
 # What reached the firmware, compared with what should have. Left out: the stress test, and
 # reads of the backlight, whose number depends on when the LED core gets to apply a change.
 if [[ ! -e $work/all.requests ]]; then
@@ -114,12 +139,12 @@ else
   echo "requests to the firmware are as recorded"
 fi
 
-# Going to sleep has to give the fans back (thermal mode with the third byte set) before the
-# service, awake again, takes them (third byte clear) and repeats its speeds.
+# Going to sleep has to give the fans back, with speeds to part with and the thermal mode,
+# before the service, awake again, takes them with the same mode and repeats its speeds.
 if [[ -e $work/service.requests ]]; then
   asleep=$(sed -n '/^\[sleep\]/,/^$/p' "$work/service.requests" |
     { grep -oE '^8 (1A\.1 FF30..|2E\.1 ....)' || true; } | tr '\n' ' ')
-  if [[ $asleep != "8 2E.1 1F20 8 1A.1 FF3001 8 1A.1 FF3000 8 2E.1 1F20 "* ]]; then
+  if [[ $asleep != "8 2E.1 1F20 8 1A.1 FF3000 8 1A.1 FF3000 8 2E.1 1F20 "* ]]; then
     status=1
     echo "FAILED: around the sleep the firmware was asked: $asleep"
   else

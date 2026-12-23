@@ -9,6 +9,7 @@ static void fans(void)
 {
 	step("fans: read");
 	reads("fan_speed", "2600 2900");
+	reads("fan_range", "2000 6200");
 	reads("fan_control", "firmware");
 	step("fans: speeds need the fans to be taken");
 	refuses("fan_control", "3000 3200", EBUSY);
@@ -37,15 +38,19 @@ static void fans(void)
 	takes("fan_control", "4000 4000");
 	reads("fan_speed", "4000 4000");
 	step("fans: give back from a low speed");
-	takes("fan_control", "2000 2100");
+	takes("fan_control", "2000 3400");
 	takes("fan_control", "firmware performance");
 	reads("fan_control", "firmware");
-	reads("fan_speed", "2600 2900");
+	/* These last until the firmware's two minutes are over. */
+	reads("fan_speed", "3000 3400");
 	step("fans: max without taking them, and back");
 	takes("fan_control", "max");
 	refuses("fan_control", "3000 3000", EBUSY);
 	takes("fan_control", "firmware balanced");
 	reads("fan_control", "firmware");
+	step("fans: profiles by their other names");
+	takes("fan_control", "software cool");
+	takes("fan_control", "firmware quiet");
 }
 
 static void keyboard(void)
@@ -79,6 +84,7 @@ static void keyboard(void)
 static void power(void)
 {
 	step("cpu: limits");
+	reads("cpu_power_range", "30 60");
 	reads("cpu_power_limit", "0");
 	takes("cpu_power_limit", "30");
 	takes("cpu_power_limit", "60");
@@ -175,6 +181,33 @@ static void sleeping(void)
 	reads("fan_control", "firmware");
 }
 
+/* A laptop nobody has tried, whose keyboard has one colour */
+static void other(void)
+{
+	step("what is not certain");
+	reads("untested", "fans gpu_boost charge");
+	reads("cpu_power_limit", "(missing)");
+	reads("cpu_power_range", "(missing)");
+	reads("temperatures", "34 39");
+	step("one colour");
+	reads("zone_colors", "123456");
+	reads(LED, "100");
+	takes("zone_colors", "ff8000");
+	reads("zone_colors", "ff8000");
+	refuses("zone_colors", "ff8000 ff8000 ff8000 ff8000", EINVAL);
+	takes(LED, "50");
+	settles(LED, "50");
+	takes(LED, "0");
+	settles(LED, "0");
+	step("fans without a thermal mode");
+	takes("fan_control", "software balanced");
+	takes("fan_control", "2500 2600");
+	reads("fan_speed", "2500 2600");
+	takes("fan_control", "firmware balanced");
+	reads("fan_control", "firmware");
+	reads("fan_speed", "3000 3000");
+}
+
 int main(void)
 {
 	struct stat st;
@@ -189,9 +222,17 @@ int main(void)
 	step("load");
 	error = load("/omenhub.ko");
 
-	if (!strcmp(mode, "board")) {
-		check(error == ENODEV, "another board is refused: %s", strerror(error));
+	if (!strcmp(mode, "pavilion") || !strcmp(mode, "desktop")) {
+		check(error == ENODEV, "this computer is refused: %s", strerror(error));
 		check(stat(DIR, &st) != 0, "nothing was created");
+	} else if (!strcmp(mode, "other")) {
+		check(!error, "omenhub loads%s%s", error ? ": " : "", error ? strerror(error) : "");
+		other();
+	} else if (!strcmp(mode, "known")) {
+		check(!error, "omenhub loads%s%s", error ? ": " : "", error ? strerror(error) : "");
+		reads("untested", "charge");
+		reads("cpu_power_limit", "(missing)");
+		reads("fan_range", "2000 6200");
 	} else if (!strcmp(mode, "dark")) {
 		check(!error, "loads without lighting%s%s", error ? ": " : "", error ? strerror(error) : "");
 		reads("zone_colors", "(missing)");
@@ -199,6 +240,7 @@ int main(void)
 		reads("fan_speed", "2600 2900");
 	} else {
 		check(!error, "omenhub loads%s%s", error ? ": " : "", error ? strerror(error) : "");
+		reads("untested", "");
 		fans();
 		keyboard();
 		power();

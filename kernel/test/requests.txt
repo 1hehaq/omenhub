@@ -40,17 +40,21 @@
 
 [fans: give back from a low speed]
 8 10.2 00000000
-8 2E.1 14150000
-8 2E.1 1E1E0000
-8 1A.1 FF310100
+8 2E.1 14220000
+8 2E.1 1E220000
+8 1A.1 FF310000
 8 2D.3 00000000
 
 [fans: max without taking them, and back]
 8 10.2 00000000
 8 27.1 01000000
 8 27.1 00000000
-8 2E.1 1E1E0000
-8 1A.1 FF300100
+8 2E.1 1E220000
+8 1A.1 FF300000
+
+[fans: profiles by their other names]
+8 1A.1 FF300000
+8 1A.1 FF300000
 
 [keyboard: read]
 
@@ -109,7 +113,7 @@
 
 [sleep: now]
 8 2E.1 1E1E0000
-8 1A.1 FF310100
+8 1A.1 FF310000
 
 [sleep: awake]
 
@@ -118,7 +122,7 @@
 8 10.2 00000000
 8 2E.1 14140000
 8 2E.1 1E1E0000
-8 1A.1 FF310100
+8 1A.1 FF310000
 
 [load again]
 8 2D.3 00000000
