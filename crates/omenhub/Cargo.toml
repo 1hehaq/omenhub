@@ -1,0 +1,12 @@
+[package]
+name = "omenhub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Control panel for HP OMEN 16 laptops on Linux"
+
+[dependencies]
+rune = { workspace = true }
+rune-kit = { workspace = true }
+rune-theme-opencode = { workspace = true }

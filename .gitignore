@@ -1,0 +1,20 @@
+/target
+
+# Firmware tables can hold licence keys and serial numbers.
+*.aml
+*.dsl
+*.dat
+
+# Kernel module build output
+*.ko
+*.o
+*.mod
+*.mod.c
+.*.cmd
+Module.symvers
+modules.order
+
+# makepkg output
+/packaging/pkg/
+/packaging/src/
+*.pkg.tar.*

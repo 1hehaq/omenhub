@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/omenhub"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+# Every Rune crate must come from one URL and one revision, or Cargo builds two copies of it.
+# This is the revision OpenCode Desktop ships.
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
