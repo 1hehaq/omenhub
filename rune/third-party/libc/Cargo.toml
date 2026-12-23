@@ -1,0 +1,15 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "libc"
+version = "0.2.192"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Raw FFI bindings to platform libraries like libc."
+repository = "https://github.com/rust-lang/libc"
+
+[features]
+default = ["std"]
+std = []
+
+[lints.rust]
+warnings = "allow"

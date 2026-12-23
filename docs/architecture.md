@@ -23,9 +23,15 @@ omenhub is four programs and a kernel module. Each has one job and as few rights
 | `omenhubd`, `omenctl` | The service and the command line. | `crates/omenhubd` |
 | `omenhub` | The window, built with [Rune](https://github.com/anomalyco/rune) and OpenCode's theme. | `crates/omenhub` |
 | the module | The firmware calls Linux does not offer. | `kernel/omenhub.c` |
+| Rune | Draws the window. The only part that was not written for omenhub. | `rune` |
 
-Apart from Rune, which draws the window, nothing here uses a library beyond Rust's own. The few
-system calls that Rust does not offer are declared by hand.
+Everything it is built from lies in this repository, so a build needs Rust and a C compiler, and nothing
+from the network. `rune/` holds the parts of Rune that are used, with not one source file changed, and
+three small crates that those need. `tools/bring-rune.py` replaces them with a newer Rune. Our own crates
+use nothing but Rust's standard library, and declare the few system calls it does not offer by hand.
+
+While it runs, the window opens the libraries that every desktop has: the one for Wayland or the ones for
+X11, `libxkbcommon`, `fontconfig` and the Vulkan driver. The service and `omenctl` need nothing beyond the C library and `libgcc`.
 
 ## Who does what
 

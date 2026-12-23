@@ -1,0 +1,21 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-core"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Zero-GPU, zero-windowing foundation primitives for Rune: colour, design tokens, themes, state machines, clocks, off-UI tasks, tracked reads, growth curves, live values, latest-wins requests, launch marks, app directories, and preferences."
+
+[features]
+json = ["dep:rune-json"]
+
+[dependencies]
+rune-alloc = { path = "../rune-alloc" }
+rune-json = { path = "../rune-json", optional = true }
+rune-motion = { path = "../rune-motion" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

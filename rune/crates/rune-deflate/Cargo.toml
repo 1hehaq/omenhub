@@ -1,0 +1,10 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-deflate"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Zero-dependency, pure-Rust RFC 1951 DEFLATE, RFC 1950 zlib, and RFC 1952 gzip compression with IEEE 802.3 CRC-32 and Adler-32."
+
+[lints.rust]
+warnings = "allow"

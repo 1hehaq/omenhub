@@ -1,0 +1,19 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-text-types"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "POD text styling, spans, direction, locale, shape-key hashing, icon handles, and layout query traits for Rune."
+
+[features]
+default = []
+full-raster = []
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+rune-motion = { path = "../rune-motion" }
+rune-unicode = { path = "../rune-unicode" }
+
+[lints.rust]
+warnings = "allow"

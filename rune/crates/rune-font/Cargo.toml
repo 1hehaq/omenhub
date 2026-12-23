@@ -1,0 +1,18 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-font"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Zero-external-dependency, pure-Rust SFNT/TTC/TrueType/CFF/CFF2 reader, OpenType GDEF/GSUB/GPOS shaper, COLR/CPAL reader, and ASCII/Latin flat kerning fast path."
+
+[features]
+autohint = []
+tt-hinting = []
+
+[dependencies]
+rune-alloc = { path = "../rune-alloc" }
+rune-unicode = { path = "../rune-unicode", default-features = false }
+
+[lints.rust]
+warnings = "allow"

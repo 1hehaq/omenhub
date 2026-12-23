@@ -1,0 +1,43 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-el"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Element trees (El), transactions (Tx), view contexts (Cx), memoization, and pure POD specs for Rune with zero GPU, rendering, media, or windowing dependencies."
+
+[features]
+a11y-tree = ["dep:rune-a11y"]
+accessibility = ["a11y-tree"]
+dbus = []
+desktop-shell = []
+devtools = ["headless"]
+headless = ["static-html-snapshot"]
+json = [
+    "dep:rune-json",
+    "rune-core/json",
+    "rune-edit?/json",
+    "rune-image/json",
+    "rune-vector/json",
+]
+static-html-snapshot = []
+text-edit = ["dep:rune-edit"]
+
+[dependencies]
+procwatch = { path = "../procwatch" }
+rune-a11y = { path = "../rune-a11y", default-features = false, optional = true }
+rune-core = { path = "../rune-core", default-features = false }
+rune-edit = { path = "../rune-edit", default-features = false, optional = true }
+rune-image = { path = "../rune-image", default-features = false }
+rune-json = { path = "../rune-json", optional = true }
+rune-layout = { path = "../rune-layout", default-features = false, features = ["block-layout"] }
+rune-motion = { path = "../rune-motion" }
+rune-paint = { path = "../rune-paint" }
+rune-present = { path = "../rune-present", default-features = false }
+rune-shape = { path = "../rune-shape" }
+rune-text-types = { path = "../rune-text-types" }
+rune-transfer = { path = "../rune-transfer", default-features = false }
+rune-vector = { path = "../rune-vector", default-features = false }
+
+[lints.rust]
+warnings = "allow"

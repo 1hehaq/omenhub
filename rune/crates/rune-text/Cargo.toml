@@ -1,0 +1,59 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-text"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "GPU-free text shaping, layout, font discovery, glyph rasterization, outline filling, and icon rendering for Rune."
+
+[features]
+autohint = ["text-full", "rune-font?/autohint"]
+icons = ["text-full", "rune-text-raster?/icons"]
+lite-api = [
+    "dep:rune-core",
+    "dep:rune-image",
+    "dep:rune-motion",
+    "dep:rune-paint",
+    "dep:rune-shape",
+    "dep:rune-text-types",
+]
+svg = ["text-full", "icons", "rune-image/svg", "rune-svg/svg", "rune-text-raster/svg"]
+text-full = [
+    "dep:libc",
+    "dep:procwatch",
+    "dep:rune-core",
+    "dep:rune-font",
+    "dep:rune-image",
+    "dep:rune-justify",
+    "dep:rune-motion",
+    "dep:rune-paint",
+    "dep:rune-svg",
+    "dep:rune-text-fonts",
+    "dep:rune-text-raster",
+    "dep:rune-text-types",
+    "dep:rune-unicode",
+    "rune-image/runtime",
+    "rune-text-types/full-raster",
+]
+tt-hinting = ["text-full", "rune-font?/tt-hinting"]
+
+[dependencies]
+procwatch = { path = "../procwatch", optional = true }
+rune-core = { path = "../rune-core", default-features = false, optional = true }
+rune-font = { path = "../rune-font", default-features = false, optional = true }
+rune-image = { path = "../rune-image", default-features = false, optional = true }
+rune-justify = { path = "../rune-justify", optional = true }
+rune-motion = { path = "../rune-motion", optional = true }
+rune-paint = { path = "../rune-paint", optional = true }
+rune-shape = { path = "../rune-shape", optional = true }
+rune-svg = { path = "../rune-svg", default-features = false, optional = true }
+rune-text-fonts = { path = "../rune-text-fonts", default-features = false, optional = true }
+rune-text-raster = { path = "../rune-text-raster", default-features = false, optional = true }
+rune-text-types = { path = "../rune-text-types", optional = true }
+rune-unicode = { path = "../rune-unicode", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc", optional = true }
+
+[lints.rust]
+warnings = "allow"

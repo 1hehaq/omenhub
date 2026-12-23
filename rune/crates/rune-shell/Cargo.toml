@@ -1,0 +1,41 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-shell"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Desktop and platform shell integrations (clipboard, credentials, desktop pointer, drag-out, file dialogs, handoff, jump lists, login items, message dialogs, native menus, hosted native views, open path/URL, anchored popups, popup menus, power, printing, session lock, share sheets, global shortcuts, Spotlight, system materials, taskbar, and system tray) for Rune."
+
+[features]
+dbus = ["dep:rune-dbus", "rune-el/dbus", "rune-host/dbus"]
+desktop-shell = ["rune-el/desktop-shell", "rune-host/desktop-shell"]
+devtools = ["json", "rune-el/devtools", "rune-host/devtools"]
+json = ["dep:rune-json", "rune-core/json", "rune-el/json", "rune-host/json"]
+text-edit = ["rune-el/text-edit", "rune-host/text-edit"]
+x11 = ["dep:rune-x11", "rune-window/x11", "rune-transfer/x11", "rune-host/x11"]
+
+[dependencies]
+raw-window-handle = { path = "../../third-party/raw-window-handle" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-el = { path = "../rune-el", default-features = false }
+rune-gpu = { path = "../rune-gpu", default-features = false }
+rune-host = { path = "../rune-host", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+rune-json = { path = "../rune-json", optional = true }
+rune-motion = { path = "../rune-motion" }
+rune-staging = { path = "../rune-staging" }
+rune-transfer = { path = "../rune-transfer", default-features = false }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))'.dependencies]
+rune-wayland = { path = "../rune-wayland", default-features = false, features = ["wayland"] }
+rune-window = { path = "../rune-window", default-features = false, features = ["wayland", "wayland-dlopen"] }
+rune-x11 = { path = "../rune-x11", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rune-dbus = { path = "../rune-dbus", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

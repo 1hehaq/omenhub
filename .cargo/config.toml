@@ -1,0 +1,4 @@
+# Written by tools/bring-rune.py: the commit that rune/ was copied from. Without it Rune would take
+# omenhub's own commit for its own, and be built anew after every one.
+[env]
+RUNE_BUILD_REV = "d2a013388cea7e5d9e11986ecf7d385a30f89bba"

@@ -80,6 +80,8 @@ Elsewhere, with Rust 1.99 or newer:
 make && sudo make install
 ```
 
+Everything omenhub is made of is in this repository, so building it downloads nothing.
+
 Open omenhub and press *Start service*. The service is what controls the laptop; the window only asks
 it to. This does the same:
 
@@ -188,14 +190,15 @@ cargo test --workspace
 
 ## Thanks
 
-omenhub is drawn with [Rune](https://github.com/anomalyco/rune) and wears the theme of
-[OpenCode Desktop](https://opencode.ai). What it knows about the firmware was learned from the Linux
+omenhub is drawn with [Rune](https://github.com/anomalyco/rune), a copy of which is in [rune/](rune), and
+wears the theme of [OpenCode Desktop](https://opencode.ai). What it knows about the firmware was learned from the Linux
 kernel, [OmenMon](https://github.com/OmenMon/OmenMon), [ohman](https://github.com/P4R1H/ohman) and
 others named in [docs/protocol.md](docs/protocol.md#sources), without taking their code.
 
 ## Licence
 
-The programs are under the [MIT licence](LICENSE), the kernel module under GPL-2.0.
+The programs are under the [MIT licence](LICENSE), the kernel module under GPL-2.0. Rune is under the MIT
+licence as well, and [rune/README.md](rune/README.md) names what else is in it.
 
 omenhub is not made, supported or approved by HP. OMEN and the OMEN logo are trademarks of HP Inc. and
 are used here to say which laptops this is for. The logo file is from

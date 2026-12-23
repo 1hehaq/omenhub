@@ -1,0 +1,22 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-image"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Content-addressed image decoding, linear-light mip generation, shelf pixel atlas, SVG/AVIF/JXL/EXR/HEIF codecs, and OS app icon rasterization for Rune."
+
+[features]
+json = ["runtime", "rune-vector/json"]
+runtime = []
+svg = ["runtime", "dep:rune-svg", "rune-svg/svg"]
+
+[dependencies]
+procwatch = { path = "../procwatch" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-deflate = { path = "../rune-deflate", default-features = false }
+rune-svg = { path = "../rune-svg", default-features = false, optional = true }
+rune-vector = { path = "../rune-vector", default-features = false }
+
+[lints.rust]
+warnings = "allow"

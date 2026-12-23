@@ -1,0 +1,17 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-xkb"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Minimal dlopen bindings to libxkbcommon, libxkbcommon-x11, and audited X11 keysyms for desktop Unix."
+
+[features]
+default = []
+x11 = []
+
+[target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_os = "redox", target_family = "wasm"))))'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

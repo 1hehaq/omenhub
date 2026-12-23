@@ -96,6 +96,8 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 
 | Decision | Why | If it is wrong |
 |---|---|---|
+| Rune lies in `rune/` as a copy, Cargo does not download it | a build needs no network, and nobody's server or account can break it. Only what the compiler reads is there, a quarter of the whole | the repository is 14 MB larger, and a newer Rune comes only when somebody brings it |
+| Not one source file of that copy was changed, but every `Cargo.toml` in it is written by the tool that makes it | whoever compares it with the original finds no difference. The original manifests name hundreds of crates that omenhub does not use, and Cargo would want to see them all | a change in Rune that we need has to be made in Rune |
 | The package does not name the home folder it was built in. A plain `cargo build` does | only packages are passed on | a program copied by hand still has it |
 | The package tests what touches the laptop. The window's tests are in `make check` | they would need everything compiled a second time | a broken window would be found later |
 | Rune is optimised a little for the tests, too | they take 6 seconds instead of 30 | the first build of the tests takes some minutes |

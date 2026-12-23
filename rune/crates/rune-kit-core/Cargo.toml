@@ -1,0 +1,22 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-kit-core"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Core implementation of generic, themable components for Rune (`Kit`), with optional `studio` components."
+
+[features]
+extra-widgets = []
+shell-layout = []
+
+[dependencies]
+procwatch = { path = "../procwatch" }
+rune = { path = "../rune", default-features = false, features = ["css-grid", "full-runtime", "icons", "text-full", "virtual-list"] }
+rune-core = { path = "../rune-core", default-features = false }
+rune-headless = { path = "../rune-headless" }
+rune-motion = { path = "../rune-motion" }
+rune-unicode = { path = "../rune-unicode" }
+
+[lints.rust]
+warnings = "allow"

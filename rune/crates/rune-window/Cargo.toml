@@ -1,0 +1,29 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-window"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "First-party windowing foundation for Rune: DPI geometry, cursors, icons, keyboard and scancode tables, window and event types, platform extension traits, and backend contracts."
+
+[features]
+wayland = ["wayland-core", "wayland-full"]
+wayland-core = ["dep:rune-wayland", "rune-wayland/wayland-core"]
+wayland-dlopen = ["wayland"]
+wayland-full = ["dep:rune-wayland", "rune-wayland/wayland"]
+x11 = ["dep:rune-x11", "dep:rune-unix", "rune-xkb/x11"]
+
+[dependencies]
+raw-window-handle = { path = "../../third-party/raw-window-handle" }
+rune-alloc = { path = "../rune-alloc" }
+rune-core = { path = "../rune-core", default-features = false }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android", target_os = "redox"))))'.dependencies]
+libc = { path = "../../third-party/libc" }
+rune-unix = { path = "../rune-unix", optional = true }
+rune-wayland = { path = "../rune-wayland", default-features = false, optional = true }
+rune-x11 = { path = "../rune-x11", optional = true }
+rune-xkb = { path = "../rune-xkb" }
+
+[lints.rust]
+warnings = "allow"

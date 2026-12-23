@@ -1,0 +1,17 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-kit"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Generic, themable components for Rune. Components read only semantic tokens (`Kit`); a theme crate supplies them."
+
+[features]
+extra-widgets = ["rune-kit-core/extra-widgets"]
+shell-layout = ["rune-kit-core/shell-layout"]
+
+[dependencies]
+rune-kit-core = { path = "../rune-kit-core", default-features = false }
+
+[lints.rust]
+warnings = "allow"

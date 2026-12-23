@@ -1,0 +1,13 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "procwatch"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A native app's own memory and CPU, watched from inside: footprint, per-thread CPU (exited threads too), open files, a counting allocator, byte gauges for native buffers, warnings in the log, and a loopback JSON endpoint."
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

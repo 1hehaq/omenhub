@@ -1,0 +1,15 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-theme-opencode"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "OpenCode's design language (@opencode/ui tokens, fonts, icons) as a rune-kit theme."
+
+[dependencies]
+rune = { path = "../../crates/rune", default-features = false, features = ["json", "text-full"] }
+rune-json = { path = "../../crates/rune-json" }
+rune-kit-core = { path = "../../crates/rune-kit-core", default-features = false }
+
+[lints.rust]
+warnings = "allow"

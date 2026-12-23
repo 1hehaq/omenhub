@@ -1,0 +1,20 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-vector"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Retained animated vector scene graph, keyframe tracks, path morphing, and Bodymovin/dotLottie loader for Rune."
+
+[features]
+json = ["dep:rune-json"]
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+rune-deflate = { path = "../rune-deflate", default-features = false }
+rune-json = { path = "../rune-json", optional = true }
+rune-motion = { path = "../rune-motion" }
+rune-shape = { path = "../rune-shape" }
+
+[lints.rust]
+warnings = "allow"

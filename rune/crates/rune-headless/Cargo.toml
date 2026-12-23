@@ -1,0 +1,16 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-headless"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Design-system-agnostic headless behavioural primitives for Rune: WAI-ARIA controls, roving focus, floating placement, disclosure, and overlay dismissal."
+
+[features]
+default = []
+
+[dependencies]
+rune = { path = "../rune", default-features = false, features = ["text-edit", "text-full", "virtual-list"] }
+
+[lints.rust]
+warnings = "allow"

@@ -1,0 +1,14 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-staging"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Per-frame GPU uploads through reused staging memory, shared by Rune's renderers."
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+rune-gpu = { path = "../rune-gpu", default-features = false }
+
+[lints.rust]
+warnings = "allow"

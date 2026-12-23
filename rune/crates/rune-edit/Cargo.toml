@@ -1,0 +1,18 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-edit"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Single and rich text-field editing, undo history, IME composition, HTML import/export, and key events for Rune."
+
+[features]
+json = ["dep:rune-json"]
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+rune-json = { path = "../rune-json", optional = true }
+rune-text-types = { path = "../rune-text-types" }
+
+[lints.rust]
+warnings = "allow"

@@ -1,0 +1,28 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-gpu"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Direct GPU backends (Metal, DX12, Vulkan, WebGPU, Noop), adapter selection, and pure-data WGSL compiler hook table for Rune."
+
+[features]
+effects-shaders = []
+uber-shaders = []
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+raw-window-handle = { path = "../../third-party/raw-window-handle", default-features = false, features = ["alloc"] }
+rune-alloc = { path = "../rune-alloc" }
+rune-core = { path = "../rune-core", default-features = false }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = { path = "../../third-party/libc" }
+rune-vk-ffi = { path = "../rune-vk-ffi" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rune-wayland = { path = "../rune-wayland", default-features = false, features = ["wayland"] }
+
+[lints.rust]
+warnings = "allow"

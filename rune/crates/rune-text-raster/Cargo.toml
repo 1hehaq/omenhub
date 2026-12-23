@@ -1,0 +1,30 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-text-raster"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Glyph atlas, Windfoil outline storage and filling, SVG icon rasterization, platform glyph rasterizers, and RasterState for Rune."
+
+[features]
+icons = []
+svg = ["icons", "rune-image/svg", "rune-svg/svg"]
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-font = { path = "../rune-font", default-features = false }
+rune-image = { path = "../rune-image", default-features = false, features = ["runtime"] }
+rune-motion = { path = "../rune-motion" }
+rune-paint = { path = "../rune-paint" }
+rune-shape = { path = "../rune-shape" }
+rune-svg = { path = "../rune-svg", default-features = false }
+rune-text-fonts = { path = "../rune-text-fonts", default-features = false }
+rune-text-types = { path = "../rune-text-types", features = ["full-raster"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

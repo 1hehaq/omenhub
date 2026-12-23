@@ -1,0 +1,15 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-paint"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Resolved 128-byte device-pixel paint ABI, WGSL-derived shader constants, and pure packing/bounds helpers for Rune."
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+rune-core = { path = "../rune-core", default-features = false }
+rune-motion = { path = "../rune-motion" }
+
+[lints.rust]
+warnings = "allow"

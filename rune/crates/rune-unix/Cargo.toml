@@ -1,0 +1,13 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-unix"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Minimal Unix OS syscall and dynamic-loading wrappers over libc (empty #![no_std] crate on non-Unix and wasm targets)."
+
+[target.'cfg(all(unix, not(target_family = "wasm")))'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

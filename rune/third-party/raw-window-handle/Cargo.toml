@@ -1,0 +1,14 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "raw-window-handle"
+version = "0.6.2"
+edition = "2021"
+license = "MIT OR Apache-2.0 OR Zlib"
+description = "Interoperability library for Rust Windowing applications."
+repository = "https://github.com/rust-windowing/raw-window-handle"
+
+[features]
+alloc = []
+
+[lints.rust]
+warnings = "allow"

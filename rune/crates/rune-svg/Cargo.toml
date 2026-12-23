@@ -1,0 +1,17 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-svg"
+version = "0.0.1"
+edition = "2024"
+license = "MIT AND BSD-3-Clause"
+description = "Pure-Rust SVG parser, iterative compiler, software rasterizer, Skia-matched path stroker, and analytic AA scan converter for Rune."
+
+[features]
+svg = ["dep:rune-deflate"]
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+rune-deflate = { path = "../rune-deflate", default-features = false, optional = true }
+
+[lints.rust]
+warnings = "allow"

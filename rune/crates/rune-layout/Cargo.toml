@@ -1,0 +1,14 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-layout"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Zero-dependency, iterative, SoA retained CSS layout engine for Rune."
+
+[features]
+block-layout = []
+css-grid = []
+
+[lints.rust]
+warnings = "allow"

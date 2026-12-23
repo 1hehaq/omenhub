@@ -1,0 +1,17 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-wayland"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Minimal first-party Wayland client runtime and offline-generated protocol bindings over dlopen(libwayland-client.so.0) for desktop Unix."
+
+[features]
+wayland = ["wayland-core"]
+wayland-core = []
+
+[target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_os = "redox", target_family = "wasm"))))'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

@@ -1,0 +1,45 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-runtime-paint"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Frame paint pass, PaintKeep reuse engine, layer/quad caches, vector/text/grid leaf painters, retained-pose bridge, and headless snapshot/probe builders for Rune."
+
+[features]
+a11y-tree = ["rune-el/a11y-tree", "rune-runtime/a11y-tree"]
+animated-icons = ["icons"]
+app-drag = []
+desktop-shell = ["rune-el/desktop-shell", "rune-runtime/desktop-shell"]
+devtools = ["headless", "json", "rune-el/devtools", "rune-runtime/devtools"]
+headless = ["rune-el/headless", "rune-runtime/headless"]
+icons = []
+json = [
+    "rune-core/json",
+    "rune-edit?/json",
+    "rune-image/json",
+    "rune-el/json",
+    "rune-runtime/json",
+]
+retained-paint = ["rune-runtime/retained-paint"]
+terminal-grid = []
+text-edit = ["text-selection", "dep:rune-edit", "rune-el/text-edit", "rune-runtime/text-edit"]
+text-selection = ["rune-runtime/text-selection"]
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-edit = { path = "../rune-edit", default-features = false, optional = true }
+rune-el = { path = "../rune-el", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+rune-layout = { path = "../rune-layout", default-features = false, features = ["block-layout"] }
+rune-motion = { path = "../rune-motion" }
+rune-paint = { path = "../rune-paint" }
+rune-present = { path = "../rune-present", default-features = false }
+rune-render-core = { path = "../rune-render-core", default-features = false }
+rune-runtime = { path = "../rune-runtime", default-features = false }
+rune-text = { path = "../rune-text", default-features = false, features = ["lite-api"] }
+
+[lints.rust]
+warnings = "allow"

@@ -1,0 +1,13 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-shape"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Renderer-agnostic vector shapes, paths, compound areas, gradients, styled stroke expansion, triangulation, and LiveShape handles for Rune."
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+
+[lints.rust]
+warnings = "allow"

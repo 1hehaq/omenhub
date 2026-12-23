@@ -1,0 +1,27 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-render-core"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Window-free core instanced GPU renderer, partial-damage tracker, core built-in shaders/pipelines, and GPU residency accounting for Rune."
+
+[features]
+partial-damage = []
+uber-shaders = ["rune-gpu/uber-shaders"]
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-gpu = { path = "../rune-gpu", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+rune-paint = { path = "../rune-paint" }
+rune-present = { path = "../rune-present", default-features = false }
+rune-staging = { path = "../rune-staging" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

@@ -1,0 +1,21 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-cpu-boot"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Software CPU rasterizer for Rune's first-frame startup, GPU-less fallback, permanent CPU overlays, and synchronous subtree captures."
+
+[features]
+layer-effects = []
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+rune-paint = { path = "../rune-paint" }
+rune-text = { path = "../rune-text", default-features = false, features = ["lite-api"] }
+
+[lints.rust]
+warnings = "allow"

@@ -1,0 +1,10 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-unicode"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Zero-dependency, pure-Rust Unicode character property, canonical normalization, and UAX #29 / UAX #14 segmentation engine."
+
+[lints.rust]
+warnings = "allow"

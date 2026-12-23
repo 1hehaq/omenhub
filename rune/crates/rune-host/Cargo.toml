@@ -1,0 +1,81 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-host"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Desktop and shared host layer (App, window/overlay hosts, OS platform backends, GPU facade, frame pacing, input translation, and desktop accessibility adapters) for Rune."
+
+[features]
+a11y-tree = ["dep:rune-a11y", "rune-el/a11y-tree", "rune-runtime/a11y-tree"]
+accessibility = [
+    "a11y-tree",
+    "rune-a11y?/macos",
+    "rune-a11y?/windows",
+    "rune-a11y?/linux",
+    "rune-a11y?/android",
+    "rune-el/accessibility",
+    "rune-runtime/accessibility",
+]
+cpu-boot = ["dep:rune-cpu-boot"]
+dbus = ["dep:rune-dbus", "rune-el/dbus", "rune-runtime/dbus"]
+desktop-shell = ["rune-el/desktop-shell", "rune-runtime/desktop-shell"]
+devtools = ["headless", "json", "rune-el/devtools", "rune-runtime/devtools"]
+headless = ["rune-el/headless", "rune-runtime/headless"]
+json = [
+    "dep:rune-json",
+    "rune-core/json",
+    "rune-el/json",
+    "rune-image/json",
+    "rune-runtime/json",
+]
+layer-effects = [
+    "rune-cpu-boot?/layer-effects",
+    "rune-gpu/effects-shaders",
+    "dep:rune-render-fx",
+    "rune-render-core/uber-shaders",
+    "rune-render-fx/uber-shaders",
+]
+partial-damage = ["rune-render-core/partial-damage"]
+retained-paint = ["rune-runtime/retained-paint"]
+text-edit = ["text-selection", "rune-el/text-edit", "rune-runtime/text-edit"]
+text-full = ["rune-text/text-full", "rune-runtime/text-full"]
+text-selection = ["rune-runtime/text-selection"]
+virtual-list = ["rune-runtime/virtual-list"]
+x11 = ["dep:rune-x11", "rune-window/x11", "rune-transfer/x11"]
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+raw-window-handle = { path = "../../third-party/raw-window-handle" }
+rune-a11y = { path = "../rune-a11y", default-features = false, optional = true }
+rune-core = { path = "../rune-core", default-features = false }
+rune-cpu-boot = { path = "../rune-cpu-boot", optional = true }
+rune-el = { path = "../rune-el", default-features = false }
+rune-gpu = { path = "../rune-gpu", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+rune-json = { path = "../rune-json", optional = true }
+rune-motion = { path = "../rune-motion" }
+rune-paint = { path = "../rune-paint" }
+rune-present = { path = "../rune-present", default-features = false }
+rune-render-core = { path = "../rune-render-core", default-features = false }
+rune-render-fx = { path = "../rune-render-fx", default-features = false, optional = true }
+rune-runtime = { path = "../rune-runtime", default-features = false }
+rune-staging = { path = "../rune-staging" }
+rune-text = { path = "../rune-text", default-features = false, features = ["lite-api"] }
+rune-transfer = { path = "../rune-transfer", default-features = false }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))'.dependencies]
+rune-unix = { path = "../rune-unix" }
+rune-wayland = { path = "../rune-wayland", default-features = false, features = ["wayland"] }
+rune-window = { path = "../rune-window", default-features = false, features = ["wayland", "wayland-dlopen"] }
+rune-x11 = { path = "../rune-x11", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rune-dbus = { path = "../rune-dbus", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

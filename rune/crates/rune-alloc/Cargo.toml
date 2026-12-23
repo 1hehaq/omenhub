@@ -1,0 +1,10 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-alloc"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Zero-dependency, #![no_std] + alloc, #![forbid(unsafe_code)] core container, hashing, byte-search, and bitflags primitives."
+
+[lints.rust]
+warnings = "allow"

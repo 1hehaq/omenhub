@@ -1,0 +1,26 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-render-fx"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Offscreen layer compositor, backdrop blur, Gaussian layer blur, effect-backdrop batching, and background effect-pipeline prewarming for Rune."
+
+[features]
+uber-shaders = ["rune-gpu/effects-shaders", "rune-gpu/uber-shaders", "rune-render-core/uber-shaders"]
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+rune-alloc = { path = "../rune-alloc" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-gpu = { path = "../rune-gpu", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+rune-motion = { path = "../rune-motion" }
+rune-paint = { path = "../rune-paint" }
+rune-present = { path = "../rune-present", default-features = false }
+rune-render-core = { path = "../rune-render-core", default-features = false }
+rune-staging = { path = "../rune-staging" }
+
+[lints.rust]
+warnings = "allow"

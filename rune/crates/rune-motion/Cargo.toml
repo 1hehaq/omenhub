@@ -1,0 +1,16 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-motion"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Rune's animation runtime: analytic springs, retargetable tracks, presence, layout and matched-geometry animation, driven by a render thread."
+
+[features]
+default = []
+
+[dependencies]
+rune-alloc = { path = "../rune-alloc" }
+
+[lints.rust]
+warnings = "allow"

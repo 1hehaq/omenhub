@@ -1,0 +1,14 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-present"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Zero-GPU, zero-windowing frame-timing, pose-telemetry, and pacing state machines for Rune."
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+rune-motion = { path = "../rune-motion" }
+
+[lints.rust]
+warnings = "allow"

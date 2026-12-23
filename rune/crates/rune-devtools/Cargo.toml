@@ -1,0 +1,64 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-devtools"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Headless tooling, virtual desktop compositing, live inspect socket, interaction telemetry, performance warnings, rewind capture/viewer, motion-lint gate, playground storybook, and hot-reload runtime support for Rune."
+
+[features]
+cpu-boot = ["rune-host/cpu-boot"]
+devtools = [
+    "dep:rune-preview",
+    "headless",
+    "json",
+    "rune-el/devtools",
+    "rune-runtime/devtools",
+    "rune-runtime-a11y/devtools",
+    "rune-runtime-paint/devtools",
+    "rune-host/devtools",
+]
+headless = [
+    "rune-el/headless",
+    "rune-runtime/headless",
+    "rune-runtime-a11y/headless",
+    "rune-runtime-paint/headless",
+    "rune-host/headless",
+]
+json = [
+    "dep:rune-json",
+    "rune-core/json",
+    "rune-el/json",
+    "rune-image/json",
+    "rune-runtime/json",
+    "rune-runtime-a11y/json",
+    "rune-runtime-paint/json",
+    "rune-host/json",
+]
+
+[dependencies]
+bytemuck = { path = "../../third-party/bytemuck", features = ["min_const_generics"] }
+procwatch = { path = "../procwatch" }
+rune-core = { path = "../rune-core", default-features = false }
+rune-el = { path = "../rune-el", default-features = false }
+rune-gpu = { path = "../rune-gpu", default-features = false }
+rune-host = { path = "../rune-host", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+rune-json = { path = "../rune-json", optional = true }
+rune-motion = { path = "../rune-motion" }
+rune-preview = { path = "../rune-preview", optional = true }
+rune-runtime = { path = "../rune-runtime", default-features = false }
+rune-runtime-a11y = { path = "../rune-runtime-a11y", default-features = false }
+rune-runtime-paint = { path = "../rune-runtime-paint", default-features = false }
+rune-staging = { path = "../rune-staging" }
+rune-transfer = { path = "../rune-transfer", default-features = false }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))'.dependencies]
+rune-unix = { path = "../rune-unix" }
+rune-window = { path = "../rune-window", default-features = false, features = ["wayland", "wayland-dlopen"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

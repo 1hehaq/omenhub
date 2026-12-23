@@ -1,0 +1,24 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "rune-transfer"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "Cross-platform clipboard, drag-and-drop payload codecs, and bounded OS byte transport for Rune."
+
+[features]
+x11 = ["dep:rune-x11"]
+
+[dependencies]
+rune-core = { path = "../rune-core", default-features = false }
+rune-image = { path = "../rune-image", default-features = false }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+rune-wayland = { path = "../rune-wayland", default-features = false, features = ["wayland"] }
+rune-x11 = { path = "../rune-x11", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { path = "../../third-party/libc" }
+
+[lints.rust]
+warnings = "allow"

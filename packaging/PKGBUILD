@@ -23,11 +23,6 @@ _top() {
   export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 }
 
-prepare() {
-  _top
-  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
-}
-
 build() {
   _top
   cargo build --release --locked --offline

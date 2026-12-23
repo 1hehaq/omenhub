@@ -1,0 +1,14 @@
+# Written by tools/bring-rune.py: only what omenhub uses of this crate.
+[package]
+name = "bytemuck"
+version = "1.25.2"
+edition = "2018"
+license = "Zlib OR Apache-2.0 OR MIT"
+description = "A crate for mucking around with piles of bytes."
+repository = "https://github.com/Lokathor/bytemuck"
+
+[features]
+min_const_generics = []
+
+[lints.rust]
+warnings = "allow"
