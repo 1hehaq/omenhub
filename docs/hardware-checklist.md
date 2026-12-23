@@ -9,12 +9,13 @@ Results are for the OMEN 16-xd0xxx, board `8BCD`. A step without a result has no
 | | Step | Expect | Stop if | Result, BIOS F.25 |
 |---|---|---|---|---|
 | 0 | `sudo tools/dump-firmware.sh <dir>`, disassemble `DSDT.aml` with `iasl -d`, and compare method `WMAA` with `kernel/test/firmware.asl` for every command in [protocol.md](protocol.md) | the same commands, sizes and meanings | a command omenhub uses does something else | |
-| 1 | `sudo systemctl start omenhubd`, then `journalctl -b -n 30`. With its first settings the service only looks | "Loaded for the kernel", nothing new from ACPI | an error, or the desktop stutters | |
-| 2 | `cat` every file in `/sys/devices/platform/omenhub/` | speeds like those in `sensors`, `firmware`, two temperatures between 20 and 60, `auto` | a value makes no sense | |
-| 3 | `omenctl light static ff0000 00ff00 0000ff ffffff` | left red, WASD green, centre blue, right white | the light flickers or a key other than the light changes | |
+| 1 | `sudo systemctl start omenhubd`, then `journalctl -b -n 30`. With its first settings the service only looks | "Loaded for the kernel", nothing new from ACPI | an error, or the desktop stutters | as expected, loaded after 2.7 s |
+| 2 | `cat` every file in `/sys/devices/platform/omenhub/` | speeds like those in `sensors`, `firmware`, two temperatures between 20 and 60, `auto` | a value makes no sense | as expected |
+| 3 | `omenctl light static ff0000 00ff00 0000ff ffffff` | left red, WASD green, centre blue, right white | the light flickers or a key other than the light changes | one colour for the whole keyboard works, the order of the zones is still to be looked at |
 | 4 | `omenctl light wave`, watch `omenctl` and the desktop for a minute | steady, no stutter | the pointer stutters | |
 | 5 | `omenctl light brightness 30`, then the keyboard's light key twice | dimmer, off, on | | |
-| 6 | `omenctl profile performance`, then `eco`, then `balanced`; then Fn+P | each time the fans change after a while and `omenctl` agrees | | |
+| 6 | `omenctl profile performance`, then `eco`, then `balanced`; then Fn+P | each time the fans change after a while and `omenctl` agrees | | Performance and Eco agree, the rest is open |
+| 6a | in Performance pull out the charger, then `journalctl -k -n 5`. Once more after `sudo systemctl stop omenhubd` | the same both times, see [Messages in the kernel log](troubleshooting.md#messages-in-the-kernel-log) | | with the service running, the message came |
 | 7 | `sudo tools/watch-handover.sh` | the script says what the fans did after they were given back | it stops by itself at 80 °C | |
 | 8 | `omenctl fan 3000`, for three minutes | 3000 rpm within 10 seconds, and still after three minutes | the fans stand still | |
 | 9 | `omenctl fan max`, then `omenctl fan auto` | full speed, then slower again within some minutes | | |

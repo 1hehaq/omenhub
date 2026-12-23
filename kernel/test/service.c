@@ -12,6 +12,7 @@
 #define CPU_TEMP "/sys/module/laptop/parameters/cpu_temp"
 #define FN_P "/sys/module/laptop/parameters/fn_p"
 #define CAPACITY "/sys/module/test_power/parameters/battery_capacity"
+#define CHARGER "/sys/module/test_power/parameters/ac_online"
 #define SETTINGS "/var/lib/omenhub/settings"
 
 /* Starts a program with up to eight words of arguments. */
@@ -92,6 +93,16 @@ static void sleep_for(const char *seconds)
 	put("/sys/class/rtc/rtc0/wakealarm", "0");
 	error = put("/sys/class/rtc/rtc0/wakealarm", seconds) ?: put("/sys/power/state", "mem");
 	check(!error, "the machine slept and woke up%s%s", error ? ": " : "", error ? strerror(error) : "");
+}
+
+/* Only while the service is not running, or it would not know. */
+static void write_settings(const char *lines)
+{
+	int fd = open(SETTINGS, O_WRONLY | O_APPEND);
+	ssize_t length = strlen(lines);
+
+	check(write(fd, lines, length) == length, "the settings are changed");
+	close(fd);
 }
 
 int main(void)
@@ -190,6 +201,7 @@ int main(void)
 	reads("fan_control", "firmware");
 	reads("charge_mode", "auto");
 	reads("gpu_power", "0 1");
+	write_settings("auto.ac = performance\nauto.battery = eco\n");
 
 	step("and is started again");
 	service = start_service();
@@ -198,6 +210,26 @@ int main(void)
 	does("/omenctl profile performance");
 	settles_within(1000, "cpu_power_limit", "55");
 	reads("gpu_power", "0 0");
+
+	step("the charger is pulled out and plugged in");
+	takes(CHARGER, "off");
+	settles_within(1000, PROFILE, "low-power");
+	/* A desktop with a profile of its own for each power source sets it a moment later. */
+	usleep(300000);
+	takes(PROFILE, "balanced");
+	settles_within(1000, PROFILE, "low-power");
+	/* But what insists has its way. */
+	takes(PROFILE, "balanced");
+	usleep(300000);
+	reads(PROFILE, "balanced");
+	takes(CHARGER, "on");
+	settles_within(1000, PROFILE, "performance");
+	/* And so does a person at once. */
+	does("/omenctl profile eco");
+	usleep(300000);
+	reads(PROFILE, "low-power");
+	does("/omenctl profile performance");
+	settles_within(1000, "cpu_power_limit", "55");
 
 	step("the service is stopped");
 	kill(service, SIGTERM);

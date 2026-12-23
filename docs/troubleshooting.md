@@ -90,6 +90,13 @@ shows its state. Whatever else uses it is listed by `nvidia-smi`, which wakes it
 **The screen stays black after switching to NVIDIA only.** The desktop did not find the NVIDIA chip. Press
 Ctrl+Alt+F3 for a text console, log in, run `omenctl graphics hybrid`, and restart.
 
+## Messages in the kernel log
+
+**`hp_wmi: Failed to read current platform profile (-22)`.** This comes from Linux's own driver for HP
+laptops. When the charger is plugged in or pulled out, it looks up which profile the firmware is in. If
+that is none of the three it knows, it says so and changes nothing. It was seen once, when the charger was
+pulled out in Performance. Choosing a profile puts the firmware back into a state the driver knows.
+
 ## Reporting a problem
 
 *Settings → About → Copy details* puts the versions and the laptop's type on the clipboard. It has no

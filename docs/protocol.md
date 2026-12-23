@@ -89,6 +89,8 @@ omenhub never sends `0x32`.
 - `hp-wmi` finds out the active profile from the two graphics switches when it loads. In mode `30`
   only the pairs (0, 0) and (0, 1) mean anything to it. With any other pair it offers no profiles
   until the next start. So the service puts the profile's own pair back whenever it stops.
+- It looks again when the charger comes or goes. If it finds a combination it does not know then, it says
+  `Failed to read current platform profile (-22)` and does nothing.
 
 ## Keyboard: group `0x20009`
 
