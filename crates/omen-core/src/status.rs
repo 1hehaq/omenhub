@@ -84,8 +84,8 @@ pub struct Status {
     pub fan_state: Option<FanState>,
     /// The speeds the service is asking for; `None` while the firmware decides.
     pub fan_target: Option<[u16; 2]>,
-    /// CPU package power, which only root may read.
-    pub cpu_watts: Option<f32>,
+    /// The speeds the fans report: CPU, GPU.
+    pub fan_rpm: Option<[u16; 2]>,
     pub gpu: Gpu,
     pub mux: Option<Mux>,
     /// A graphics switch that takes effect at the next start.
@@ -108,7 +108,7 @@ impl Status {
         w.put_some("profile", self.profile);
         w.put_some("fan.state", self.fan_state);
         w.put_some("fan.target", self.fan_target.map(|t| format!("{} {}", t[0], t[1])));
-        w.put_some("cpu.watts", self.cpu_watts.map(|v| format!("{v:.1}")));
+        w.put_some("fan.rpm", self.fan_rpm.map(|t| format!("{} {}", t[0], t[1])));
         match &self.gpu {
             Gpu::Absent => w.put("gpu", "absent"),
             Gpu::Asleep => w.put("gpu", "asleep"),
@@ -143,7 +143,7 @@ impl Status {
                 "profile" => s.profile = Some(value.parse()?),
                 "fan.state" => s.fan_state = Some(value.parse()?),
                 "fan.target" => s.fan_target = Some(two(value)?),
-                "cpu.watts" => s.cpu_watts = Some(number(value)?),
+                "fan.rpm" => s.fan_rpm = Some(two(value)?),
                 "gpu" => match value {
                     "awake" => gpu_awake = true,
                     "asleep" => s.gpu = Gpu::Asleep,
@@ -227,7 +227,7 @@ mod tests {
             profile: Some(Profile::Performance),
             fan_state: Some(FanState::HeatFloor),
             fan_target: Some([4500, 3700]),
-            cpu_watts: Some(41.5),
+            fan_rpm: Some([4400, 3700]),
             gpu: Gpu::Awake(GpuSample { temp: Some(61), load: Some(97), watts: Some(78.2), ..GpuSample::default() }),
             mux: Some(Mux::Hybrid),
             mux_next: Some(Mux::Discrete),

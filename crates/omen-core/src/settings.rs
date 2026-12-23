@@ -146,27 +146,27 @@ pub struct Tuning {
 
 impl Tuning {
     pub fn builtin(profile: Profile) -> Tuning {
-        let (cpu, gpu, manual): (&[(u8, u16)], &[(u8, u16)], u16) = match profile {
+        let (cpu_curve, gpu_curve, manual) = match profile {
             Profile::Eco => (
-                &[(45, 2000), (60, 2500), (72, 3400), (82, 4600), (90, 5600), (95, 6300)],
-                &[(45, 2000), (55, 2500), (66, 3600), (76, 4800), (82, 5700), (87, 6300)],
+                Curve::builtin(&[(45, 2000), (60, 2500), (72, 3400), (82, 4600), (90, 5600), (95, 6200)]),
+                Curve::builtin(&[(45, 2000), (55, 2500), (66, 3600), (76, 4800), (82, 5700), (87, 6200)]),
                 2500,
             ),
             Profile::Balanced => (
-                &[(45, 2200), (55, 2800), (65, 3600), (75, 4600), (85, 5600), (92, 6300)],
-                &[(45, 2200), (55, 2900), (65, 3900), (74, 4900), (81, 5800), (86, 6300)],
+                Curve::builtin(&[(45, 2200), (55, 2800), (65, 3600), (75, 4600), (85, 5600), (92, 6200)]),
+                Curve::builtin(&[(45, 2200), (55, 2900), (65, 3900), (74, 4900), (81, 5800), (86, 6200)]),
                 3500,
             ),
             Profile::Performance => (
-                &[(40, 2600), (55, 3400), (65, 4300), (75, 5300), (85, 6300)],
-                &[(40, 2600), (55, 3600), (65, 4700), (74, 5700), (80, 6300)],
+                Curve::builtin(&[(40, 2600), (55, 3400), (65, 4300), (75, 5300), (85, 6200)]),
+                Curve::builtin(&[(40, 2600), (55, 3600), (65, 4700), (74, 5700), (80, 6200)]),
                 4500,
             ),
         };
         Tuning {
             fan_mode: FanMode::Auto,
-            cpu_curve: Curve::builtin(cpu),
-            gpu_curve: Curve::builtin(gpu),
+            cpu_curve,
+            gpu_curve,
             manual: [manual; 2],
             cpu_limit: None,
             gpu_boost: GpuBoost::Profile,
@@ -348,8 +348,8 @@ mod tests {
         let mut s = Settings::default();
         let t = s.tuning_mut(Profile::Performance);
         t.fan_mode = FanMode::Curve;
-        t.cpu_curve = "40:2500 90:6300".parse().expect("curve");
-        t.manual = [2100, 6300];
+        t.cpu_curve = "40:2500 90:6200".parse().expect("curve");
+        t.manual = [2100, 6200];
         t.cpu_limit = Some(55);
         t.gpu_boost = GpuBoost::Max;
         s.lighting = Some(Lighting {
@@ -404,7 +404,7 @@ mod tests {
             "eco.fan.manual = 0 3000",
             "eco.fan.manual = 3000",
             "eco.fan.manual = 3000 3000 3000",
-            "balanced.fan.cpu = 40:0 90:6300",
+            "balanced.fan.cpu = 40:0 90:6200",
             "performance.fan.mode = off",
             "battery.limit = 49",
             "battery.limit = 100",

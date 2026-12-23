@@ -125,14 +125,14 @@ impl fmt::Display for Curve {
 impl FromStr for Curve {
     type Err = String;
 
-    /// `45:2300 60:3000 90:6300`
+    /// `45:2300 60:3000 90:6200`
     fn from_str(s: &str) -> Result<Curve, String> {
         let point = |word: &str| {
             let (temp, rpm) = word.split_once(':')?;
             Some(Point { temp: temp.parse().ok()?, rpm: rpm.parse().ok()? })
         };
         let points: Option<Vec<Point>> = s.split_whitespace().map(point).collect();
-        Curve::new(points.ok_or_else(|| format!("\"{s}\" is not a curve like 45:2300 90:6300"))?)
+        Curve::new(points.ok_or_else(|| format!("\"{s}\" is not a curve like 45:2300 90:6200"))?)
     }
 }
 
@@ -178,7 +178,7 @@ mod tests {
     fn curve_rejects_rpm_below_the_floor() {
         assert!("40:0 60:3000".parse::<Curve>().is_err());
         assert!("40:1999 60:3000".parse::<Curve>().is_err());
-        assert!("40:2000 60:6301".parse::<Curve>().is_err());
+        assert!("40:2000 60:6201".parse::<Curve>().is_err());
     }
 
     #[test]
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn curve_text_round_trips() {
-        let s = "45:2300 60:3000 90:6300";
+        let s = "45:2300 60:3000 90:6200";
         assert_eq!(curve(s).to_string(), s);
     }
 
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn every_drag_leaves_a_valid_curve() {
-        let c = curve("30:2000 31:2000 32:6300 100:6300");
+        let c = curve("30:2000 31:2000 32:6200 100:6200");
         for i in 0..4 {
             for temp in [-50.0, 30.0, 31.5, 99.0, 400.0] {
                 for rpm in [-1.0, 1999.0, 3333.0, 99999.0] {

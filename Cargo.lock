@@ -66,6 +66,13 @@ name = "omen-core"
 version = "0.1.0"
 
 [[package]]
+name = "omen-hw"
+version = "0.1.0"
+dependencies = [
+ "omen-core",
+]
+
+[[package]]
 name = "omenhub"
 version = "0.1.0"
 dependencies = [

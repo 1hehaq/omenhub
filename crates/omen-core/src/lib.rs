@@ -29,5 +29,6 @@ pub use text::pairs;
 /// stopped after the firmware's own keep-alive lapses, so there is no "off".
 pub const RPM_FLOOR: u16 = 2000;
 
-/// The fastest level in the firmware's fan table (level 63, in hundreds of rpm).
-pub const RPM_TOP: u16 = 6300;
+/// The fastest speed that can be set by hand. The driver takes its ceiling from the fan table in the
+/// BIOS, which is 6200 or 6300 rpm depending on the version; [`FanMode::Max`] has no ceiling.
+pub const RPM_TOP: u16 = 6200;
