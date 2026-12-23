@@ -2,7 +2,7 @@
 
 use std::env::args;
 use std::fmt::Write as _;
-use std::io::{self, BufReader, ErrorKind};
+use std::io::{BufReader, ErrorKind};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -57,11 +57,11 @@ fn run(words: &[&str]) -> Result<String, String> {
         ["-V" | "--version"] => Ok(format!("omenctl {}", env!("CARGO_PKG_VERSION"))),
         [] | ["status"] => {
             let sample = sample();
-            Ok(describe(&Machine::read(&Root::default()), &sample, Service::connect()?.state().as_ref().ok()))
+            Ok(describe(&Machine::read(&Root::default()), &sample, Service::connect()?.full_state().as_ref().ok()))
         }
         ["json"] => {
             let sample = sample();
-            let state = Service::connect().and_then(|mut s| s.state());
+            let state = Service::connect().and_then(|mut s| s.full_state());
             Ok(json(&sample, state.as_ref().ok()))
         }
         ["profile", profile] => Service::connect()?.ask(&Request::Profile(profile.parse()?)),
@@ -165,17 +165,17 @@ impl Service {
             ErrorKind::PermissionDenied => "only administrators (group wheel) may use omenhubd".to_owned(),
             _ => format!("{}: {e}", path.display()),
         })?;
-        let ready = || -> io::Result<Service> {
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            Ok(Service { reader: BufReader::new(stream.try_clone()?), stream })
-        };
-        ready().map_err(|e| e.to_string())
+        let reader = stream.try_clone().map_err(|e| e.to_string())?;
+        Ok(Service { reader: BufReader::new(reader), stream })
     }
 
-    fn hear(&mut self) -> Result<Report, String> {
+    /// The next report, or `None` if nothing comes within the time given.
+    fn hear(&mut self, wait: Duration) -> Result<Option<Report>, String> {
+        self.stream.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
         match Report::read(&mut self.reader) {
-            Ok(Some(report)) => Ok(report),
+            Ok(Some(report)) => Ok(Some(report)),
             Ok(None) => Err("omenhubd closed the connection".into()),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(None),
             Err(e) => Err(format!("omenhubd: {e}")),
         }
     }
@@ -183,29 +183,46 @@ impl Service {
     fn ask(&mut self, request: &Request) -> Result<String, String> {
         request.write(&mut self.stream).map_err(|e| e.to_string())?;
         loop {
-            if let Report::Done(result) = self.hear()? {
-                return result.map(|()| String::new());
+            match self.hear(Duration::from_secs(5))? {
+                Some(Report::Done(result)) => return result.map(|()| String::new()),
+                Some(_) => {}
+                None => return Err("omenhubd does not answer".into()),
             }
         }
     }
 
-    /// The settings and a status with everything in it, which takes up to a second.
+    /// The settings and the first status.
     fn state(&mut self) -> Result<(Settings, Status), String> {
-        Request::Watch.write(&mut self.stream).map_err(|e| e.to_string())?;
+        self.ask(&Request::Watch)?;
         let mut settings = None;
-        let give_up = Instant::now() + Duration::from_secs(2);
         loop {
-            match self.hear()? {
-                Report::Done(result) => result?,
-                Report::Settings(s) => settings = Some(s),
-                Report::Status(status) => {
-                    let complete = status.fan_rpm.is_some() || Instant::now() > give_up;
-                    if let (Some(settings), true) = (&settings, complete) {
-                        return Ok((settings.clone(), status));
-                    }
-                }
+            match (self.hear(Duration::from_secs(5))?, &settings) {
+                (Some(Report::Settings(s)), _) => settings = Some(s),
+                (Some(Report::Status(status)), Some(settings)) => return Ok((settings.clone(), status)),
+                (Some(_), _) => {}
+                (None, _) => return Err("omenhubd does not answer".into()),
             }
         }
+    }
+
+    /// The same, with what the service only looks up while someone watches. That takes it a
+    /// second, and does not come at all if it cannot be read.
+    fn full_state(&mut self) -> Result<(Settings, Status), String> {
+        let (mut settings, mut status) = self.state()?;
+        let end = Instant::now() + Duration::from_millis(1200);
+        while status.fan_rpm.is_none() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match self.hear(left)? {
+                Some(Report::Settings(s)) => settings = s,
+                Some(Report::Status(s)) => status = s,
+                Some(Report::Done(_)) => {}
+                None => break,
+            }
+        }
+        Ok((settings, status))
     }
 }
 

@@ -75,9 +75,12 @@ fn device_change(message: &[u8]) -> Option<Change> {
     let mut fields = message.split(|&b| b == 0);
     let headline = fields.next()?;
     let subsystem = fields.find_map(|f| f.strip_prefix(b"SUBSYSTEM="))?;
-    match subsystem {
-        b"power_supply" => Some(Change::Power),
-        b"leds" if headline.ends_with(b"/omenhub::kbd_backlight") => Some(Change::Module),
+    match (subsystem, headline) {
+        (b"power_supply", _) => Some(Change::Power),
+        // "bind" comes when the driver is ready with all its attributes, "add" before.
+        (b"platform", b"bind@/devices/platform/omenhub" | b"unbind@/devices/platform/omenhub") => {
+            Some(Change::Module)
+        }
         _ => None,
     }
 }
@@ -89,12 +92,15 @@ mod tests {
     #[test]
     fn only_the_announcements_that_matter_are_passed_on() {
         let charger = b"change@/devices/pci0000:00/ACPI0003:00/power_supply/ACAD\0ACTION=change\0SUBSYSTEM=power_supply\0POWER_SUPPLY_ONLINE=0\0";
-        let ours = b"add@/devices/platform/omenhub/leds/omenhub::kbd_backlight\0ACTION=add\0SUBSYSTEM=leds\0";
-        let other_led = b"add@/devices/platform/i8042/leds/input3::capslock\0ACTION=add\0SUBSYSTEM=leds\0";
+        let ready = b"bind@/devices/platform/omenhub\0ACTION=bind\0DEVPATH=/devices/platform/omenhub\0SUBSYSTEM=platform\0";
+        let gone = b"unbind@/devices/platform/omenhub\0ACTION=unbind\0SUBSYSTEM=platform\0";
+        let not_yet = b"add@/devices/platform/omenhub\0ACTION=add\0SUBSYSTEM=platform\0";
+        let other = b"bind@/devices/platform/hp-wmi\0ACTION=bind\0SUBSYSTEM=platform\0";
         let usb = b"add@/devices/pci0000:00/usb1/1-2\0ACTION=add\0SUBSYSTEM=usb\0";
         assert_eq!(device_change(charger), Some(Change::Power));
-        assert_eq!(device_change(ours), Some(Change::Module));
-        for other in [&other_led[..], usb, b"", b"garbage", b"\0\0\0"] {
+        assert_eq!(device_change(ready), Some(Change::Module));
+        assert_eq!(device_change(gone), Some(Change::Module));
+        for other in [&not_yet[..], other, usb, b"", b"garbage", b"\0\0\0"] {
             assert_eq!(device_change(other), None);
         }
     }

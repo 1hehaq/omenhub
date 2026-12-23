@@ -192,7 +192,7 @@ impl Service {
     /// Looks at the machine and acts on it.
     fn tick(&mut self, now: Duration, watched: bool) {
         self.last_tick = Some(now);
-        if self.controls.has_module() != self.status.module {
+        if (self.controls.has_module(), self.controls.caps()) != (self.status.module, self.status.caps) {
             self.meet_module();
         }
         self.look(now, watched);
@@ -202,7 +202,7 @@ impl Service {
     // ---- looking --------------------------------------------------------------------------------
 
     /// Finds out what can be controlled. The module can be loaded, replaced or removed while the
-    /// service runs. This asks the firmware twice in the way that interrupts every core.
+    /// service runs, and its attributes appear a moment after its device. This asks the firmware twice in the way that interrupts every core.
     fn meet_module(&mut self) {
         self.status.module = self.controls.has_module();
         self.status.caps = self.controls.caps();

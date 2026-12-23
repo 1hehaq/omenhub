@@ -621,3 +621,19 @@ fn the_module_can_come_and_go() {
     assert!(sim.service.status().module);
     assert_eq!(sim.writes()[..2], ["fan_control=software balanced", "fan_control=3000 3000"]);
 }
+
+#[test]
+fn a_module_that_is_met_while_it_starts_is_looked_at_again() {
+    // The driver core creates the device first and its attributes after the driver is ready.
+    let f = Fixture::new();
+    f.rename("/sys/devices/platform/omenhub", "/sys/devices/platform/away");
+    f.set("/sys/devices/platform/omenhub/uevent", "");
+    let mut sim = Sim::on(f, &with(|s| manual(s, Profile::Balanced, 3000)));
+    sim.change(Change::Module);
+    assert!(!sim.service.status().caps.fans);
+    sim.f.remove("/sys/devices/platform/omenhub");
+    sim.f.rename("/sys/devices/platform/away", "/sys/devices/platform/omenhub");
+    sim.run(60);
+    assert!(sim.service.status().caps.fans);
+    assert_eq!(sim.writes()[..2], ["fan_control=software balanced", "fan_control=3000 3000"]);
+}
