@@ -16,8 +16,12 @@ kernels=${OMENHUB_KERNELS:-/lib/modules}
 loaded=${OMENHUB_LOADED:-/sys/module/omenhub}
 cmdline=${OMENHUB_CMDLINE:-/proc/cmdline}
 system=${OMENHUB_OS:-/etc/os-release}
+selinux=${OMENHUB_SELINUX:-/sys/fs/selinux/enforce}
 root=${OMENHUB_ROOT:-}
 proof=${OMENHUB_PROOF:-60}
+
+# Some answers of the commands are looked at below, and they would come in the system's language.
+export LC_ALL=C
 
 kernel=$(uname -r)
 headers=$kernels/$kernel/build
@@ -72,13 +76,15 @@ tidy() {
   done
 }
 
-# Keeps what went wrong in $why.
+# Keeps what went wrong in $why. Where SELinux is at work, as on Fedora, it lets in only what is
+# labelled as a module, and files in this place are not.
 load() {
+  [ ! -e "$selinux" ] || chcon -t modules_object_t "$1"
   why=$(insmod "$1" 2>&1)
 }
 wants_signature() {
   case $why in
-    *"Key was rejected"* | *"not permitted"*) return 0 ;;
+    *"Key was rejected"* | *"Required key"* | *"not permitted"*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -148,8 +154,12 @@ if ! [ -s "$module" ]; then
   fi
   command -v make >/dev/null && command -v $compiler >/dev/null ||
     leave_out "It has to be built on this laptop, which takes $tools. Install them and restart."
-  build >"$state/build.log" 2>&1 ||
+  build >"$state/build.log" 2>&1 || {
+    own=$(sed -n 's/^CONFIG_CC_VERSION_TEXT="\([^ "]*gcc[^ "]*\) .*/\1/p' "$headers/.config" 2>/dev/null)
+    [ -z "$own" ] || command -v "$own" >/dev/null ||
+      leave_out "The kernel $kernel was built with another compiler than the one here. Install ${own##*-gnu-} and restart."
     leave_out "It could not be built for the kernel $kernel. $state/build.log says why."
+  }
   tidy
 fi
 

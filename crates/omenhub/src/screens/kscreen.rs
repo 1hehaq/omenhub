@@ -29,8 +29,9 @@ fn parse(answer: &str) -> Vec<(Monitor, Vec<String>)> {
 }
 
 fn output(o: &Value) -> Option<(Monitor, Vec<String>)> {
-    let yes = |key| o.get(key).and_then(Value::as_bool) == Some(true);
-    if !yes("connected") || !yes("enabled") {
+    // It says whether a screen is on only of those that can be switched off.
+    let says = |key| o.get(key).and_then(Value::as_bool);
+    if says("connected") != Some(true) || says("enabled") == Some(false) {
         return None;
     }
     let (ids, modes): (Vec<String>, Vec<Mode>) = list(o, "modes").iter().filter_map(|m| Some((word(m, "id")?, mode(m)?))).unzip();
@@ -77,7 +78,7 @@ mod tests {
       { "id": "1", "name": "1920x1080@60", "refreshRate": 60, "size": { "height": 1080, "width": 1920 } },
       { "id": "2", "name": "1920x1080@165", "refreshRate": 165.0040054321289, "size": { "height": 1080, "width": 1920 } } ] },
   { "id": 2, "name": "HDMI-A-1", "connected": true, "enabled": false, "currentModeId": "", "modes": [] },
-  { "id": 3, "name": "DP-1", "connected": true, "enabled": true, "scale": 1, "currentModeId": 5,
+  { "id": 3, "name": "DP-1", "connected": true, "scale": 1, "currentModeId": 5,
     "modes": [ { "id": 5, "name": "2560x1440@144", "refreshRate": 143.9, "size": { "height": 1440, "width": 2560 } } ] } ],
   "tabletModeAvailable": false }"#;
 

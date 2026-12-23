@@ -118,6 +118,12 @@ Small things that are known and were left as they are:
 - Refresh rates: reading was tried on Hyprland and X11, setting on Sway without a real screen. GNOME and
   Cinnamon were tried against a stand-in, KDE Plasma against a copy of its answer.
 - The copy of the README in `/usr/share/doc` has no pictures next to it.
+- Only Arch Linux with systemd has been tried on a laptop. The packages for the others are installed and
+  started in containers before a release, where no kernel module can be loaded. So these are from
+  knowledge, not from trying: OpenRC, runit, the label for SELinux, the names of the packages with the
+  headers, and a laptop with Secure Boot. Signing itself was tried with the kernel's own tools, making a
+  key known to a laptop was not.
+- On the other 25 known boards and on Victus laptops nobody has run omenhub yet.
 - If the window is hidden in the very moment it connects, the service keeps looking once a second until
   the window is shown and hidden again.
 - If the mode changes by itself in the middle of dragging a curve, the curve ends up in the new mode.

@@ -176,7 +176,7 @@ fn about(s: &App, look: &Look) -> El {
                 .grow(1.0)
                 .gap(3.0)
                 .child(text(format!("omenhub {}", env!("CARGO_PKG_VERSION"))).font(CARD_TITLE).color(k.c.text_base))
-                .child(about_text(k, "The control panel for HP OMEN and Victus laptops on Linux, by haq (@1hehaq). MIT licence.")),
+                .child(about_text(k, "A control panel for HP OMEN and Victus laptops on Linux, by haq (@1hehaq). MIT licence.")),
         )
         .child(copy_button(s, "details", CopyButton::lazy(|s: &mut App| Some(details(s)))).label("Copy details").show_label(true).build(k));
     let facts = col()

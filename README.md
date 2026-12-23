@@ -2,7 +2,7 @@
   <img src="crates/omenhub/assets/omen.svg" width="96" alt="">
 </p>
 <h1 align="center">omenhub</h1>
-<p align="center">The control panel for HP OMEN and Victus laptops that Linux never had.</p>
+<p align="center">A control panel for HP OMEN and Victus laptops on Linux.</p>
 
 <p align="center">
   <picture>
@@ -46,7 +46,7 @@ undervolting, which can crash it.
 
 ## Will it work on my laptop?
 
-If it is an OMEN or a Victus, yes. How much of it works depends on the mainboard. This prints yours:
+If it is an OMEN or a Victus, it should. How much of it works depends on the mainboard. This prints yours:
 
 ```bash
 cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name
@@ -58,9 +58,11 @@ cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name
 | 25 others that Linux's own driver controls the same way: 8902 8A3D 8A44 8A4D 8B2F 8BA9 8BAA 8BAB 8BB3 8BBE 8BC2 8BCA 8BD4 8BD5 8C76 8C77 8C78 8C99 8C9C 8D26 8D41 8D87 8D88 8DD6 8E35 | ✓ | ✓ | when you allow it | – |
 | any other OMEN or Victus | ✓ | when you allow it | when you allow it | – |
 
-*When you allow it* means that nobody has tried it on that model yet. The commands are the same on all
-of them, but until you say so under *Settings → Use untried controls*, the firmware keeps what is not
-known to work. If you try it, please tell how it went, so that the next one does not have to.
+omenhub itself has only run on the first of these so far. A ✓ on the others comes from Linux's own
+driver, which sends them the same commands. *When you allow it* means that nobody is known to have tried
+it there: the firmware keeps it until you say so under *Settings → Use untried controls*. Either way,
+please [tell how it went](https://github.com/1hehaq/omenhub/issues/new/choose), so that the next one
+knows.
 
 Keyboards with one light for each key are driven over USB, not by the firmware, and are not supported.
 On a laptop from another maker omenhub only shows readings.

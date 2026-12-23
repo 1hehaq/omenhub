@@ -44,13 +44,13 @@ jobs:
           - on: debian:13
             get: apt-get update && apt-get install -y --no-install-recommends gcc make linux-headers-amd64
           - on: ubuntu:22.04
-            get: apt-get update && apt-get install -y --no-install-recommends gcc make linux-headers-generic-hwe-22.04
+            get: apt-get update && apt-get install -y --no-install-recommends gcc gcc-12 make linux-headers-generic-hwe-22.04
           - on: ubuntu:24.04
             get: apt-get update && apt-get install -y --no-install-recommends gcc make linux-headers-generic
           - on: fedora:latest
-            get: dnf install -y gcc make kernel-devel
+            get: dnf install -y gcc git make kernel-devel
           - on: opensuse/tumbleweed
-            get: zypper --non-interactive install gcc make kernel-default-devel
+            get: zypper --non-interactive install gcc git make kernel-default-devel
           - on: archlinux:latest
             get: pacman -Syu --noconfirm gcc make linux-headers linux-lts-headers
           - on: alpine:latest

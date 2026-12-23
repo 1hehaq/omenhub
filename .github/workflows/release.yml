@@ -47,9 +47,9 @@ jobs:
           - { on: "debian:13", install: "apt-get update && apt-get install -y ./*.deb", remove: "apt-get purge -y omenhub" }
           - { on: "ubuntu:22.04", install: "apt-get update && apt-get install -y ./*.deb", remove: "apt-get purge -y omenhub" }
           - { on: "ubuntu:24.04", install: "apt-get update && apt-get install -y ./*.deb", remove: "apt-get purge -y omenhub" }
-          - { on: "fedora:latest", install: "dnf install -y ./*.rpm", remove: "dnf remove -y omenhub" }
-          - { on: "opensuse/leap:16.0", install: "zypper --non-interactive --no-gpg-checks install ./*.rpm", remove: "zypper --non-interactive remove omenhub" }
-          - { on: "opensuse/tumbleweed", install: "zypper --non-interactive --no-gpg-checks install ./*.rpm", remove: "zypper --non-interactive remove omenhub" }
+          - { on: "fedora:latest", install: "dnf install -y findutils ./*.rpm", remove: "dnf remove -y omenhub" }
+          - { on: "opensuse/leap:16.0", install: "zypper --non-interactive --no-gpg-checks install findutils ./*.rpm", remove: "zypper --non-interactive remove omenhub" }
+          - { on: "opensuse/tumbleweed", install: "zypper --non-interactive --no-gpg-checks install findutils ./*.rpm", remove: "zypper --non-interactive remove omenhub" }
           - { on: "archlinux:latest", install: "pacman -Syu --noconfirm make && tar -xzf ./*.tar.gz && make -C omenhub-*/ install INIT=systemd", remove: "make -C omenhub-*/ uninstall INIT=systemd" }
     steps:
       - uses: actions/download-artifact@v8

@@ -9,7 +9,10 @@ PREFIX ?= /usr/local
 LIBEXEC ?= $(PREFIX)/libexec/omenhub
 UNITS ?= $(PREFIX)/lib/systemd/system
 # What starts the services of this system: systemd, openrc or runit. A package has to say so.
-INIT ?= $(or $(if $(DESTDIR),systemd),$(shell for i in systemd openrc runit; do [ -d /run/$$i ] && echo $$i && break; done),systemd)
+INIT ?= $(or $(if $(DESTDIR),systemd),$(RUNNING),systemd)
+# Others have a folder /run/systemd as well, for logind.
+RUN ?= /run
+RUNNING = $(patsubst system,systemd,$(notdir $(firstword $(wildcard $(RUN)/systemd/system $(RUN)/openrc $(RUN)/runit))))
 CARGO ?= cargo
 # The archive for download brings the programs along.
 BUILT ?= $(if $(wildcard bin/omenhubd),bin,target/release)

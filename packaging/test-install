@@ -69,6 +69,20 @@ for other in openrc runit; do
 done
 is "an unknown one is refused" not into none install INIT=upstart
 
+# starts <what> <folder in /run>...: what "make install" would install where these exist
+starts() {
+  want=$1
+  shift
+  rm -rf "${top:?}/run"
+  for folder; do mkdir -p "$top/run/$folder"; done
+  make -n install "BUILT=$top/built" "PREFIX=$top/nowhere" "RUN=$top/run" 2>/dev/null | grep -q "$want"
+}
+is "systemd is found" starts lib/systemd/system systemd/system
+is "OpenRC is found" starts etc/init.d openrc
+is "runit is found" starts etc/sv runit
+is "logind alone is not systemd" starts etc/sv systemd/seats systemd/users runit
+is "without any of them it is systemd's units" starts lib/systemd/system
+
 files hand >"$top/installed"
 for way in "hand" "package PREFIX=/usr LIBEXEC=/usr/lib/omenhub" "openrc INIT=openrc" "runit INIT=runit"; do
   set -- $way
@@ -103,5 +117,20 @@ is "that says what it is" test "$(control control | sed -n 's/^Version: //p')" =
 is "and which C library it needs" sh -c 'echo "$1" | grep -q "^Depends: libc6 (>= 2\.[0-9]*)"' - "$(control control)"
 is "with scripts that can run" sh -n -c "$(control postinst; control prerm; control postrm)"
 is "and everything belongs to root" test -z "$(ar p "$deb" data.tar.xz | tar -tvJ | grep -v ' 0/0 ')"
+
+# ---- the compiler for the module ----
+
+mkdir "$top/headers"
+printf 'modules:\n\t@echo "built with $(CC)"\n' >"$top/headers/Makefile"
+built_with() { PATH="$top/built:$PATH" make -s -C "$source" "KDIR=$top/headers" | grep -qx "built with $1"; }
+for source in kernel "$top/archive/usr/local/src/omenhub"; do
+  rm -f "$top/headers/.config" "$top/built/gcc-99"
+  is "the module is built with the usual compiler" built_with cc
+  echo 'CONFIG_CC_VERSION_TEXT="gcc-99 (Ubuntu 99.3.0-1) 99.3.0"' >"$top/headers/.config"
+  is "and also where the kernel's own is missing" built_with cc
+  printf '#!/bin/sh\n' >"$top/built/gcc-99"
+  chmod +x "$top/built/gcc-99"
+  is "but with the kernel's own if that is here" built_with gcc-99
+done
 
 exit $failed

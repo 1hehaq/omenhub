@@ -41,7 +41,7 @@ run() {
   : >"$top/calls"
   exec env PATH="$top/bin:$PATH" OMENHUB_SOURCE="$top/source" OMENHUB_KERNELS="$top/kernels" \
     OMENHUB_LOADED="$top/loaded" OMENHUB_PROOF="${1:-0}" OMENHUB_ROOT="$top/root" OMENHUB_OS="$top/os-release" \
-    OMENHUB_CMDLINE="$top/cmdline" STATE_DIRECTORY="$top/state" RUNTIME_DIRECTORY="$top/run" \
+    OMENHUB_CMDLINE="$top/cmdline" OMENHUB_SELINUX="$top/selinux" STATE_DIRECTORY="$top/state" RUNTIME_DIRECTORY="$top/run" \
     NOTIFY_SOCKET="${socket-there}" $shell "$here/load-module" >"$top/output" 2>&1
 }
 restart() {
@@ -139,11 +139,21 @@ is "a failed build does not fail the start" restart
 is "but is noted" notes "could not be built"
 is "with a log" grep -q "error: no" "$top/state/build.log"
 is "and nothing is loaded" not called insmod
+is "a log is all there is to say" notes "build.log says why"
+# Ubuntu 22.04 has gcc 11, and kernels that need the gcc 12 they were built with.
+echo 'CONFIG_CC_VERSION_TEXT="x86_64-linux-gnu-gcc-99 (Ubuntu 99.3.0-1) 99.3.0"' >"$top/kernels/6.1-test/build/.config"
+restart
+is "unless the kernel's own compiler is missing" notes "Install gcc-99 and restart"
+stand_in x86_64-linux-gnu-gcc-99 ''
+restart
+is "with that it was something else" notes "build.log says why"
 
 fresh
-stand_in insmod 'echo "insmod: ERROR: could not insert module x: No such device" >&2; exit 1'
-restart
-is "another maker's laptop is recognised" notes "not an HP OMEN or Victus"
+# The commands speak the language of the system, unless they are told not to.
+stand_in insmod '[ "$LC_ALL" = C ] && why="No such device" || why="Kein passendes Gerät gefunden"
+  echo "insmod: ERROR: could not insert module x: $why" >&2; exit 1'
+(LANG=de_DE.UTF-8 && export LANG && restart)
+is "another maker's laptop is recognised, in any language" notes "not an HP OMEN or Victus"
 is "a refusal is not a crash" not test -e "$top/state/loading"
 
 # ---- without systemd ----
@@ -194,6 +204,21 @@ mkdir "$top/few"
 for tool in sh env cat cut mkdir rm mv cp grep sed sha256sum mktemp sleep ls; do ln -s "$(command -v $tool)" "$top/few/$tool"; done
 (PATH=$top/few && restart)
 is "missing tools are asked for" notes "gcc and make"
+
+# ---- SELinux ----
+
+fresh
+stand_in chcon 'echo "$2" >"$3.label"'
+stand_in insmod '[ "$(cat "$1.label" 2>/dev/null)" = modules_object_t ] ||
+  { echo "insmod: ERROR: could not insert module x: Permission denied" >&2; exit 1; }
+  mkdir "$OMENHUB_LOADED"; cp "$1" "$OMENHUB_LOADED/srcversion"'
+restart
+is "without SELinux nothing is labelled" not called chcon
+is "a refusal is noted in the kernel's words" notes "The kernel refused it: Permission denied"
+echo 1 >"$top/selinux"
+restart
+is "SELinux is told that the file is a module" test -d "$top/loaded"
+is "and so it is loaded" not test -e "$top/run/note"
 
 # ---- Secure Boot ----
 
