@@ -332,8 +332,9 @@ impl Service {
 
     fn shine(&mut self, now: Duration) {
         let Some(light) = self.lighting() else { return };
-        let result = self.light.step(now, &light, &self.controls);
-        self.note(Part::Keyboard, result);
+        if let Some(result) = self.light.step(now, &light, &self.controls) {
+            self.note(Part::Keyboard, result);
+        }
     }
 
     /// Leaves the keyboard lit, and forgets what it shows: from now on anybody may change it.

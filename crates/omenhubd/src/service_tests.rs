@@ -467,6 +467,31 @@ fn a_keyboard_that_refuses_does_not_make_the_service_spin() {
 }
 
 #[test]
+fn a_keyboard_that_refuses_during_an_animation_is_reported_until_it_accepts_again() {
+    const COLORS: &str = "/sys/devices/platform/omenhub/zone_colors";
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Cycle)));
+    sim.watched = true;
+    sim.run(3);
+    assert_eq!(sim.service.status().alert, None);
+
+    sim.f.remove(COLORS);
+    sim.f.set(&format!("{COLORS}/file"), "");
+    sim.run(1);
+    // Most looks at the machine fall between two frames.
+    for _ in 0..5 {
+        sim.run(1);
+        assert!(sim.service.status().alert.is_some());
+        sim.apply(|s| s.lighting.colors = [Rgb::WHITE; 4]).expect_err("refused");
+    }
+
+    sim.f.remove(COLORS);
+    sim.f.set(COLORS, "");
+    sim.run(2);
+    assert_eq!(sim.service.status().alert, None);
+    sim.apply(|s| s.lighting.colors = [Rgb::BLACK; 4]).expect("accepted");
+}
+
+#[test]
 fn brightness_keys_change_the_setting() {
     let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Static)));
     sim.run(5);

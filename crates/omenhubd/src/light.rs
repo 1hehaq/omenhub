@@ -57,8 +57,16 @@ impl Light {
         (is_animated(light.effect) && light.brightness > 0).then_some(self.next)
     }
 
-    /// Writes what differs from what the keyboard shows.
-    pub fn step(&mut self, now: Duration, light: &Lighting, controls: &Controls) -> Result<(), String> {
+    /// Writes what differs from what the keyboard shows. `None` between two frames of an
+    /// animation: nothing was asked, so nobody knows whether the keyboard would have agreed.
+    pub fn step(&mut self, now: Duration, light: &Lighting, controls: &Controls) -> Option<Result<(), String>> {
+        let same = self.running == Some((light.effect, light.speed));
+        let between = same && self.due(light).is_some_and(|next| now < next);
+        let result = self.write(now, light, controls);
+        (!between || result.is_err()).then_some(result)
+    }
+
+    fn write(&mut self, now: Duration, light: &Lighting, controls: &Controls) -> Result<(), String> {
         let effect = Some((light.effect, light.speed));
         if self.running != effect {
             self.running = effect;
