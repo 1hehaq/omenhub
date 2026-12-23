@@ -1,0 +1,86 @@
+# Decisions
+
+What was decided while omenhub was built, why, and what it costs if it turns out to be wrong. How the
+parts work is in [architecture.md](architecture.md); this page is for whoever wants to change them.
+
+## Fans
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| Fans are driven through omenhub's own module, not through the `pwm` files of Linux's `hp-wmi` | `hp-wmi`'s "automatic" sets both speeds to 0, which switched the fans of a sibling board off for minutes, and it repeats the last speed for ever if the program that set it dies. Ours run out after two minutes, in the firmware itself | without our module there is no fan control where `hp-wmi` alone might have done |
+| Automatic is not trusted blindly. After giving the fans back, the service watches whether they turn. A stopped fan or a failed write gets full speed, not Automatic | see above | some noise |
+| In Automatic a fan at 0 rpm only counts as stopped from 70 °C on | the firmware may rest cool fans on purpose | a failed hand-over is noticed at 70 °C instead of at once |
+| The heat rules hold for Curve and Manual, not for Automatic | 95 °C is normal under full load, and the firmware protects itself | the laptop is as it would be without omenhub |
+| Both chips count for the heat rules. The NVIDIA chip is read for that while it is awake, and never woken | they share their heat pipes | one reading a second while that chip works |
+| In Curve mode both fans run at one speed, the one the hotter chip asks for | shared heat pipes | a little more noise |
+| Manual without a temperature reading goes back to the firmware | nobody would be watching the heat | the manual speed is gone while a sensor is missing |
+| A changed manual speed is followed at once; only the curve and the heat rule slow down gently | a hand on a slider wants an answer | – |
+| The top speed is 6200 rpm | it is in this BIOS version's own table | 100 rpm with later versions, which Maximum still reaches |
+| When the service has ended, the clean-up does not check whether the fans turn | what this board does after a hand-over has not been measured yet, see step 7 of the [checklist](hardware-checklist.md) | the fans could stay slow for a while |
+| There is no extra step before sleep: the module gives the fans back by itself, and the service notices that time has jumped | one moving part less | the fans keep your speed in sleep |
+
+## Power, battery and graphics
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| The processor's power is read from the AMD graphics driver | on this chip it is the power of the whole package, and anybody may read it | the number includes the graphics part of the processor |
+| When the service ends, the two graphics switches go back to what the profile wants | `hp-wmi` offers no profiles after a start that finds any other combination | two needless calls |
+| The battery's switch stays on "do not charge" only when the laptop is switched off with a limit set | a stopped service would otherwise leave charging off | after a crash the battery may charge past the limit |
+| The first power reading of the NVIDIA chip after it wakes is left out if it is above 1.5 times its limit | it says 588 W, also in `nvidia-smi` | a real peak above 165 W is missing for a second |
+| NVIDIA's library is asked by a small process without rights | inside the service it took 27 MB, and a hang would have stopped the fan control | one process start each time the chip wakes |
+| The dialog for the graphics switch has no restart button | restarting is yours to do | one step more |
+
+## Keyboard
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| The drawn keyboard was put together from photos and reviews | HP publishes no drawing | a key may be drawn in the neighbouring zone until it was checked on the laptop |
+| Giving up the light keeps its colours and effect in the settings, and leaves the keyboard in the plain colours | nobody wants to mix colours twice, and an animation could end in the dark | – |
+
+## The kernel module
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| It is built at the first start of each kernel by a script of its own, not by DKMS | nothing more to install, and the script can leave out a module that crashed | without the kernel's headers there is no module, and the window says so |
+| A mark lies on the disk during the first minute after loading. If the next start finds it, the module stays out. If the mark cannot be written, too | a crash must not repeat at every start | a power cut in that minute leaves the module out until the mark is deleted |
+| The script may compile and load this one module and nothing else | it runs as root | if a future kernel needs more for that, most controls are missing until its rights are widened |
+| It is not unloaded at shutdown | it gives the fans back in its own shutdown step | – |
+
+## The window
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| It is drawn by the chip that drives a screen. NVIDIA's Vulkan driver is switched off for this one program | merely listing the drivers wakes that chip | no picture where only the NVIDIA chip can draw but another one owns the screen. `VK_DRIVER_FILES` overrides it |
+| It may use 4.4 % of a thread. The goal was 2 % | the fans turn all the time, 30 pictures a second, and each picture costs 0.9 ms in Rune | about 0.3 % of the whole processor. With fans that stand still the goal would be met |
+| The fans turn 150 times slower than the real ones, and at 15 pictures a second on battery or beside another window | closer to the real speed they seem to turn backwards; half the pictures cost half | less smooth on battery |
+| Only the lines of the charts are kept as pictures, not whole cards | it was measured: keeping the cards is slower | – |
+| Rune is built for speed, although its own settings say size | 8 MB smaller, but about 0.5 % of a thread more, all the time | 8 MB of disk |
+| Link-time optimisation is "thin" | "fat" takes about 10 GB of memory and most of an hour | a few per cent of size |
+| Only the parts of Rune that are used are built in | smaller, and 16 pages came out the same to the pixel | something switched off by mistake would do nothing, silently |
+| Nothing can be changed before the saved settings and the state of the laptop are known | a change sends all settings, so an early one would replace the saved ones | a few milliseconds at the start |
+| *Start service* starts it now. Starting it with the laptop is a switch of its own | nobody should get it at every start without having asked | one click more |
+| The curve editor is tested through its functions, and by hand with a real pointer on an invisible desktop | there is no pointer in the automatic tests | a wrong grip area would be seen, not tested |
+| Hyprland is asked in its text form, not in JSON | one small parser instead of a library | if the text changes, the Display page loses its rates |
+| A refresh rate is set through Omarchy's own tool, or else through Hyprland, and then read back | Omarchy keeps it after a restart | without Omarchy it lasts until you log out |
+| No page for the network booster and the "optimizer" of OMEN Gaming Hub | they manage Windows programs, not the laptop | two pages less |
+
+## Building
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| The package does not name the home folder it was built in. A plain `cargo build` does | only packages are passed on | a program copied by hand still has it |
+| The package tests what touches the laptop. The window's tests are in `make check` | they would need everything compiled a second time | a broken window would be found later |
+| The code is laid out by hand, there is no `rustfmt.toml` | wide lines, short functions | `cargo fmt` rewrites everything, so do not run it |
+
+## Known gaps
+
+Small things that are known and were left as they are:
+
+- With the keyboard, the focus can land on the mode switch while it is disabled.
+- Changing the refresh rate was tried against a stand-in, not on a real screen.
+- The copy of the README in `/usr/share/doc` has no pictures next to it.
+- The theme script always sets the Still effect, so a change of theme ends Breathing, and it takes the
+  light again after you gave it up.
+- If the window is hidden in the very moment it connects, the service keeps looking once a second until
+  the window is shown and hidden again.
+- If the mode changes by itself in the middle of dragging a curve, the curve ends up in the new mode.

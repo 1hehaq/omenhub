@@ -153,6 +153,7 @@ cargo test --workspace
 | `cargo run -p omenhub --features pictures -- --snap page.png --scene cooling` | a picture of a page |
 
 - [docs/architecture.md](docs/architecture.md): the parts, who may do what, and why
+- [docs/decisions.md](docs/decisions.md): what was decided, what it costs if it was wrong, and known gaps
 - [docs/protocol.md](docs/protocol.md): how the firmware is asked
 - [docs/hardware-checklist.md](docs/hardware-checklist.md): what to check on a real laptop
 - [docs/troubleshooting.md](docs/troubleshooting.md): when something is wrong
