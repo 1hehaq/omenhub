@@ -1,5 +1,8 @@
 /target
 
+# What packaging/pack makes
+/dist/
+
 # Firmware tables can hold licence keys and serial numbers.
 *.aml
 *.dsl
