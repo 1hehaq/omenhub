@@ -10,19 +10,19 @@ use std::time::{Duration, Instant};
 
 use omen_core::wire::{self, Report, Request};
 use omen_core::{Effect, Gpu, Lighting, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
-use omen_hw::{Charge, Machine, Output, Root, outputs};
+use omen_hw::{Charge, Machine, Root, outputs};
 use rune::{AppSpec, Cx, El, KeyEvent, PrewarmEffects, Tx, Waker, col, row};
 use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{ColorInputState, ControlSize, Hsv, Kit, SelectState};
 use rune_theme_opencode::icons as ic;
 
-use crate::desktop::Hook;
 use crate::feed::{Feed, Reading};
 use crate::history::{History, Series};
-use crate::hypr::Monitor;
 use crate::link::{Absence, Link, News, Outbox};
+use crate::lookout::Lookout;
 use crate::now::{Now, Readouts};
 use crate::prefs::Prefs;
+use crate::screens::{self, Displays};
 use crate::theme::{Heat, Look, PAGE_TITLE};
 use crate::ui::chart::Chart;
 use crate::ui::cores::Cores;
@@ -30,7 +30,7 @@ use crate::ui::curve::Editor;
 use crate::ui::keyboard::Keyboard;
 use crate::ui::rotor::Rotor;
 use crate::ui::tile::{Spark, Tint};
-use crate::{desktop, hypr, icons, pages};
+use crate::{desktop, icons, pages};
 
 /// The sidebar's width, and the least and the most it can be dragged to.
 pub const SIDEBAR: (f32, f32, f32) = (232.0, 180.0, 340.0);
@@ -115,6 +115,8 @@ struct Outline {
 
 /// Around the panel that holds the page.
 const FRAME_INSET: f32 = 8.0;
+/// Between two looks at the screens.
+const SCREENS_EVERY: Duration = Duration::from_secs(3);
 /// Between two pictures of a moving light.
 const FRAME: Duration = Duration::from_millis(42);
 
@@ -147,12 +149,12 @@ pub struct App {
     pub hsv: Hsv,
     /// The same colour, as it is typed.
     pub typed: ColorInputState,
-    /// The colour of the desktop's theme for keyboards.
-    pub theme: Option<Rgb>,
-    /// `None` where the desktop is not Hyprland.
-    pub monitors: Option<Vec<Monitor>>,
-    pub outputs: Vec<Output>,
-    pub hooks: [Option<bool>; 2],
+    /// The accent colour of the desktop, where it has one.
+    pub accent: Option<Rgb>,
+    /// `None` until somebody has looked.
+    pub displays: Option<Displays>,
+    /// Whether the OMEN key opens this window.
+    pub has_key: bool,
     /// Whether the service starts with the laptop.
     pub at_boot: Option<bool>,
     /// The wiring the user is being asked about.
@@ -176,7 +178,9 @@ pub struct App {
     /// The effect the drawn keyboard runs, and since when.
     effect: (Effect, u8, Instant),
     outbox: Outbox,
+    visible: bool,
     feed: Feed,
+    look: Lookout<Displays>,
     link: Link,
     readings: Option<Receiver<Reading>>,
     news: Option<Receiver<News>>,
@@ -210,10 +214,9 @@ impl App {
             zone: None,
             hsv: Hsv::new(0.0, 1.0, 1.0),
             typed: ColorInputState::new(Hsv::new(0.0, 1.0, 1.0)),
-            theme: None,
-            monitors: None,
-            outputs: Vec::new(),
-            hooks: [None; 2],
+            accent: None,
+            displays: None,
+            has_key: false,
             at_boot: None,
             asking: None,
             menus: BTreeMap::new(),
@@ -228,7 +231,9 @@ impl App {
             editing: false,
             effect: (Effect::Static, 0, Instant::now()),
             outbox: Outbox::default(),
+            visible: false,
             feed: Feed::default(),
+            look: Lookout::default(),
             link: Link::default(),
             readings: None,
             news: None,
@@ -245,7 +250,14 @@ impl App {
         }
         self.wake = Some(wake.clone());
         self.look_around();
-        self.hooks = desktop::hooks();
+        self.look = Lookout::start("screens", SCREENS_EVERY, wake.clone(), {
+            let mut way = None;
+            move || {
+                let screens = screens::read(way);
+                way = screens.as_ref().map(|s| s.way);
+                Displays { screens, outputs: outputs(&Root::default()) }
+            }
+        });
         let (tx, rx) = channel();
         self.readings = Some(rx);
         self.feed = Feed::start(tx, wake.clone());
@@ -255,9 +267,16 @@ impl App {
         self.show(true);
     }
 
-    fn show(&self, visible: bool) {
+    fn show(&mut self, visible: bool) {
+        self.visible = visible;
         self.feed.run(visible);
         self.link.run(visible);
+        self.attend();
+    }
+
+    /// Has only that looked at which the page shows.
+    fn attend(&self) {
+        self.look.want(self.visible && matches!(self.page, Page::Graphics | Page::Display));
     }
 
     /// Opens a page.
@@ -265,34 +284,33 @@ impl App {
         self.page = page;
         self.menus.clear();
         self.look_around();
+        self.attend();
     }
 
-    /// Reads what only changes when somebody plugs something in or sets it elsewhere.
+    /// Reads what only changes when somebody sets it elsewhere.
     fn look_around(&mut self) {
         if self.staged {
             return;
         }
         match self.page {
-            Page::Lighting => self.theme = desktop::theme_color(),
-            Page::Graphics | Page::Display => {
-                self.monitors = hypr::monitors();
-                self.outputs = outputs(&Root::default());
+            Page::Lighting => self.accent = accent(),
+            Page::Settings => {
+                self.at_boot = desktop::at_boot(Path::new("/"));
+                self.has_key = desktop::has_key();
             }
-            Page::Settings => self.at_boot = desktop::at_boot(Path::new("/")),
             _ => {}
         }
     }
 
-    /// Adds what omenhub can put into the desktop's own settings, or takes it out.
-    pub fn set_hook(&mut self, hook: Hook, on: bool) {
-        if self.staged {
-            self.hooks[hook as usize] = Some(on);
-            return;
+    /// Whether the OMEN key is to open this window.
+    pub fn set_key(&mut self, on: bool) {
+        self.has_key = on;
+        if !on {
+            // The helper that runs ends when somebody else speaks up.
+            self.outbox.put(Request::Key(false));
+            self.flush();
         }
-        if let Err(why) = desktop::set(hook, on) {
-            self.trouble = Some(why);
-        }
-        self.hooks = desktop::hooks();
+        self.run(move || desktop::set_key(on));
     }
 
     /// Does something slow without holding up the window. What goes wrong is shown.
@@ -337,16 +355,16 @@ impl App {
         }
         for r in readings {
             rebuild |= self.read(r);
-            if matches!(self.page, Page::Graphics | Page::Display) {
-                let before = (self.monitors.clone(), self.outputs.clone());
-                self.look_around();
-                rebuild |= before != (self.monitors.clone(), self.outputs.clone());
-            }
+        }
+        if let Some(displays) = self.look.news() {
+            self.displays = Some(displays);
+            rebuild = true;
         }
         while let Ok(result) = self.jobs.1.try_recv() {
             self.busy = false;
             self.trouble = result.err().or(self.trouble.take());
             self.look_around();
+            self.look.again();
             rebuild = true;
         }
         if self.page == Page::Lighting
@@ -407,6 +425,8 @@ impl App {
                 self.flush();
                 return self.trouble.is_some();
             }
+            // For the helper that waits for the key.
+            News::Report(Report::Key | Report::Bye) => {}
         }
         false
     }
@@ -589,6 +609,13 @@ fn on_key(s: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+/// The colour that the desktop paints its own controls with, if the user can choose one there.
+fn accent() -> Option<Rgb> {
+    let accent = rune::system_accent();
+    let [r, g, b] = Hsv::from_color(accent.accent(false)).to_srgb8();
+    (accent != rune::SystemAccent::DEFAULT).then_some(Rgb::new(r, g, b))
+}
+
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let look = Look::of(s.prefs.appearance.is_dark(cx.system_dark()));
     let k = look.k;
@@ -700,20 +727,18 @@ mod tests {
     fn a_window_that_shows_a_scene_changes_nothing_outside_itself() {
         let mut s = served(Settings::default());
         s.staged = true;
-        let outside = || (crate::prefs::path().map(std::fs::read), desktop::hooks());
+        let outside = || (crate::prefs::path().map(std::fs::read), desktop::has_key());
         let before = format!("{:?}", outside());
 
         s.change_prefs(|p| p.sidebar = 333.0);
         assert_eq!(s.prefs.sidebar, 333.0);
-        s.hooks = [Some(false); 2];
-        s.set_hook(Hook::Theme, true);
-        s.set_hook(Hook::OmenKey, true);
-        assert_eq!(s.hooks, [Some(true); 2], "the switches themselves move");
-        assert_eq!(format!("{:?}", outside()), before);
-
+        let on = !s.has_key;
+        s.set_key(on);
+        assert_eq!(s.has_key, on, "the switch itself moves");
         s.run(|| Err("It ran.".into()));
         assert!(s.busy);
         assert!(s.jobs.1.recv_timeout(Duration::from_millis(100)).is_err());
+        assert_eq!(format!("{:?}", outside()), before);
     }
 
     #[test]

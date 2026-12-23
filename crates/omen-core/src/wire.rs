@@ -7,12 +7,16 @@
 //! | client | `apply` | settings document | validate, store and apply it |
 //! | client | `profile` | profile id | switch performance profile |
 //! | client | `mux` | mux id | switch graphics at the next start |
+//! | client | `key` | `yes` or `no` | tell this connection when the OMEN key is pressed, and no older one of the same user. `no`: none of them |
 //! | service | `ok` | – | the last request was done |
 //! | service | `error` | message | it was not |
 //! | service | `settings`, `status` | document | the current state |
+//! | service | `key` | – | the OMEN key was pressed |
+//! | service | `bye` | – | from now on somebody else is told about the key, or nobody |
 
 use std::io::{self, BufRead, Read, Write};
 
+use crate::text::{parse_yes_no, yes_no};
 use crate::{Mux, Profile, Settings, Status};
 
 pub const SOCKET: &str = "/run/omenhub/omenhub.sock";
@@ -30,6 +34,8 @@ pub enum Request {
     Apply(Settings),
     Profile(Profile),
     Mux(Mux),
+    /// Whether to be told about the OMEN key.
+    Key(bool),
 }
 
 /// What the service says.
@@ -39,6 +45,10 @@ pub enum Report {
     Done(Result<(), String>),
     Settings(Settings),
     Status(Status),
+    /// The OMEN key was pressed.
+    Key,
+    /// There will be no more of those.
+    Bye,
 }
 
 impl Request {
@@ -48,6 +58,7 @@ impl Request {
             Request::Apply(settings) => write_frame(w, "apply", &settings.to_text()),
             Request::Profile(profile) => write_frame(w, "profile", profile.id()),
             Request::Mux(mux) => write_frame(w, "mux", mux.id()),
+            Request::Key(on) => write_frame(w, "key", yes_no(*on)),
         }
     }
 
@@ -60,6 +71,7 @@ impl Request {
             "apply" => Settings::parse(&body).map(Request::Apply),
             "profile" => body.parse().map(Request::Profile),
             "mux" => body.parse().map(Request::Mux),
+            "key" => parse_yes_no(&body).map(Request::Key),
             _ => Err(format!("\"{kind}\" is not a request")),
         }))
     }
@@ -72,6 +84,8 @@ impl Report {
             Report::Done(Err(e)) => write_frame(w, "error", e),
             Report::Settings(settings) => write_frame(w, "settings", &settings.to_text()),
             Report::Status(status) => write_frame(w, "status", &status.to_text()),
+            Report::Key => write_frame(w, "key", ""),
+            Report::Bye => write_frame(w, "bye", ""),
         }
     }
 
@@ -84,6 +98,8 @@ impl Report {
                 "error" => Report::Done(Err(body)),
                 "settings" => Report::Settings(Settings::parse(&body).map_err(bad)?),
                 "status" => Report::Status(Status::parse(&body).map_err(bad)?),
+                "key" => Report::Key,
+                "bye" => Report::Bye,
                 _ => continue,
             }));
         }
@@ -147,8 +163,14 @@ mod tests {
     fn requests_and_reports_round_trip() {
         let mut settings = Settings::default();
         settings.battery.limit = Some(80);
-        let requests =
-            [Request::Watch, Request::Apply(settings.clone()), Request::Profile(Profile::Eco), Request::Mux(Mux::Discrete)];
+        let requests = [
+            Request::Watch,
+            Request::Apply(settings.clone()),
+            Request::Profile(Profile::Eco),
+            Request::Mux(Mux::Discrete),
+            Request::Key(true),
+            Request::Key(false),
+        ];
         let mut wire = Vec::new();
         requests.iter().for_each(|r| r.write(&mut wire).expect("write"));
         let mut r = wire.as_slice();
@@ -162,6 +184,8 @@ mod tests {
             Report::Done(Err("no".into())),
             Report::Settings(settings),
             Report::Status(Status { board: "8BCD".into(), ..Status::default() }),
+            Report::Key,
+            Report::Bye,
         ];
         let mut wire = Vec::new();
         reports.iter().for_each(|r| r.write(&mut wire).expect("write"));

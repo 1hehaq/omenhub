@@ -355,7 +355,7 @@ fn the_charger_switches_profiles_only_when_asked_to() {
 
 #[test]
 fn the_profile_of_a_power_source_outlasts_the_desktops_own_choice() {
-    // Omarchy remembers a profile for each power source as well, and sets it about a second later.
+    // Some desktops remember a profile for each power source as well, and set it about a second later.
     let desktop = |sim: &mut Sim, profile: &str| {
         sim.f.set(PROFILE, profile);
         sim.change(Change::Profile);

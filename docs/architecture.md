@@ -42,6 +42,11 @@ messages are lines of text and are described in `crates/omen-core/src/settings.r
 below 2000 rpm, power limits outside 30 to 60 W and the battery modes that switch the laptop off
 cannot be expressed. It loads on mainboard `8BCD` and nowhere else.
 
+**The desktop is only asked.** Each kind of desktop has its own way to see and set its screens, and
+`crates/omenhub/src/screens` speaks four of them. For the OMEN key the service reads that one input
+device and tells a helper, `omenctl key`, which runs in your session and opens the window. Of several
+helpers of one user only the newest is told, so that one press does one thing.
+
 **The profile belongs to the kernel.** Eco, Balanced and Performance are Linux's own
 `platform_profile`. Fn+P, `power-profiles-daemon`, your desktop and omenhub all change the same
 thing, and omenhub follows whoever did it. What you set for fans, processor and graphics is kept for
@@ -107,6 +112,7 @@ start. If it cannot be loaded, everything else works, and the window says why it
 | How the window looks | pictures of every page in both themes | `cargo run -p omenhub --features pictures -- --snap page.png --scene cooling` |
 | The module and the service together | in a virtual machine with this kernel and a copy of the firmware's behaviour, including its faults | `make -C kernel test` |
 | The module's loader | with the system's commands replaced | `packaging/test-load-module` |
+| Your desktop's screens | asks the desktop you are on, changes nothing | `cargo test -p omenhub this_ -- --ignored --nocapture` |
 | The laptop | by hand, in rising order of risk | [hardware-checklist.md](hardware-checklist.md) |
 
 The virtual machine needs `qemu` and `acpica`. It changes nothing on the laptop.

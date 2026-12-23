@@ -45,11 +45,12 @@ pub fn view(s: &App, look: &Look, width: f32) -> El {
     let node_w = (width * 0.3).min(250.0);
     let gap = (width - 3.0 * node_w) / 2.0;
     let column = |i: f32| i * (node_w + gap);
-    let (places, chip) = rows(&s.outputs);
+    let outputs = s.displays.as_ref().map_or(&[][..], |d| &d.outputs);
+    let (places, chip) = rows(outputs);
     let last = places.iter().copied().max().unwrap_or(0).max(chip);
     let height = last as f32 * STEP + NODE_H;
 
-    let integrated = s.outputs.iter().any(|o| o.gpu != Maker::Nvidia);
+    let integrated = outputs.iter().any(|o| o.gpu != Maker::Nvidia);
     let rendering = matches!(s.now.gpu, Gpu::Awake(_));
     let state = match s.now.gpu {
         Gpu::Awake(_) => "Awake",
@@ -88,11 +89,11 @@ pub fn view(s: &App, look: &Look, width: f32) -> El {
     if integrated {
         wire(nodes[0].at, nodes[1].at, if rendering { look.gpu } else { k.c.border_strong }, rendering);
     }
-    for (output, place) in s.outputs.iter().zip(places) {
+    for (output, place) in outputs.iter().zip(places) {
         let at = [column(2.0), place as f32 * STEP];
         let by = usize::from(output.gpu != Maker::Nvidia);
         wire(nodes[by].at, at, nodes[by].ink, true);
-        nodes.push(Node { at, glyph: &ic::MONITOR, name: name(s, output), about: about(s, output), works: true, ink: k.c.icon_base });
+        nodes.push(Node { at, glyph: &ic::MONITOR, name: name(output).to_owned(), about: about(s, output), works: true, ink: k.c.icon_base });
     }
 
     let mut area = el().key("wiring").w_full().h(height).child(canvas(wires).key("wires").absolute(0.0, 0.0).size(width, height));
@@ -132,16 +133,12 @@ fn boxed(look: &Look, node: Node, width: f32) -> El {
         }))
 }
 
-fn name(s: &App, output: &Output) -> String {
-    if output.is_internal() {
-        return "Built-in screen".to_owned();
-    }
-    let monitor = s.monitors.iter().flatten().find(|m| m.name == output.name);
-    monitor.map_or_else(|| "External screen".to_owned(), |m| m.model.clone())
+fn name(output: &Output) -> &str {
+    if output.is_internal() { "Built-in screen" } else { output.model.as_deref().unwrap_or("External screen") }
 }
 
 fn about(s: &App, output: &Output) -> String {
-    match s.monitors.iter().flatten().find(|m| m.name == output.name) {
+    match s.displays.as_ref().and_then(|d| d.monitor(&output.name)) {
         Some(m) => format!("{}, {:.0} Hz", output.name, m.mode.rate),
         None => output.name.clone(),
     }
@@ -153,7 +150,7 @@ mod tests {
 
     #[test]
     fn no_wire_has_to_cross_a_box() {
-        let of = |gpus: &[Maker]| rows(&gpus.iter().map(|&gpu| Output { name: String::new(), gpu }).collect::<Vec<_>>());
+        let of = |gpus: &[Maker]| rows(&gpus.iter().map(|&gpu| Output { gpu, ..Output::default() }).collect::<Vec<_>>());
         let (amd, nvidia) = (Maker::Amd, Maker::Nvidia);
         assert_eq!(of(&[amd]), (vec![1], 1), "straight behind its chip");
         assert_eq!(of(&[amd, amd]), (vec![0, 1], 1));

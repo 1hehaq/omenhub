@@ -8,7 +8,7 @@ time, and the window says so.
 **It goes down later:** start it once without omenhub, in one of these ways:
 
 - Add `omenhub=off` to the kernel command line, if your boot menu lets you edit an entry.
-- Choose a snapshot from before the installation, if your boot menu offers them, as Omarchy's does.
+- Choose a snapshot from before the installation, if your boot menu offers them.
 
 Then keep it off until you know more:
 
@@ -34,7 +34,7 @@ The window says why.
 
 | Reason | Do this |
 |---|---|
-| The headers of the kernel are not installed | Install `linux-headers`, or the package with that ending for your kernel, such as `linux-omarchy-headers`. Then restart. |
+| The headers of the kernel are not installed | Install the package that belongs to your kernel, `linux-headers` or one with a similar name. Then restart. |
 | It could not be built | `/var/lib/omenhub-module/build.log` has the compiler's words. A new kernel may have changed something the module uses. |
 | Secure Boot only lets signed modules in | Sign the module with your own key, or switch Secure Boot off in the BIOS. |
 | This laptop's mainboard is not one it knows | The module is written for the OMEN 16-xd0xxx, mainboard `8BCD`. Others use the same commands with other meanings, so it stays out. |

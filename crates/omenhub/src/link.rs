@@ -150,6 +150,7 @@ pub struct Outbox {
     profile: Option<Profile>,
     mux: Option<Mux>,
     settings: Option<Settings>,
+    key: Option<bool>,
     watch: bool,
 }
 
@@ -165,6 +166,7 @@ impl Outbox {
             Request::Apply(settings) => self.settings = Some(settings),
             Request::Profile(profile) => self.profile = Some(profile),
             Request::Mux(mux) => self.mux = Some(mux),
+            Request::Key(on) => self.key = Some(on),
         }
     }
 
@@ -186,6 +188,7 @@ impl Outbox {
         let request = profile
             .or_else(|| self.settings.take().map(Request::Apply))
             .or_else(|| self.mux.take().map(Request::Mux))
+            .or_else(|| self.key.take().map(Request::Key))
             .or_else(|| std::mem::take(&mut self.watch).then_some(Request::Watch));
         self.busy = request.is_some();
         request

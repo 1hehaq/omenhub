@@ -2,14 +2,15 @@
 
 use std::env::args;
 use std::fmt::Write as _;
-use std::io::{BufReader, ErrorKind};
+use std::io::{self, BufReader, ErrorKind};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use omen_core::wire::{Report, Request, SOCKET};
-use omen_core::{Effect, FanMode, FanState, Gpu, Lighting, Mux, Profile, Rgb, Settings, Status};
+use omen_core::{Effect, FanMode, FanState, Gpu, Lighting, Mux, Rgb, Settings, Status};
 use omen_hw::{Machine, Root, Sample, Sampler};
 
 const HELP: &str = "\
@@ -32,6 +33,9 @@ Usage: omenctl [COMMAND]
   light release                leave the keyboard to the firmware again
   charge <50-95>|off           stop charging at this level
   graphics hybrid|discrete     which GPU drives the built-in display after the next start
+  key <COMMAND...>             run a command at every press of the OMEN key, until another one takes
+                               its place
+  key off                      stop the one that does
 
 Options:
   -V, --version
@@ -42,7 +46,9 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match run(&words) {
         Ok(text) => {
-            println!("{}", text.trim_end());
+            if !text.is_empty() {
+                println!("{}", text.trim_end());
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -71,6 +77,9 @@ fn run(words: &[&str]) -> Result<String, String> {
             Service::connect()?.ask(&Request::Mux(mux))?;
             Ok("This takes effect at the next start.".into())
         }
+        ["key"] => Err("say which command the OMEN key should run".into()),
+        ["key", "off"] => Service::connect()?.ask(&Request::Key(false)),
+        ["key", command @ ..] => follow_key(command),
         _ => {
             let mut service = Service::connect()?;
             let (settings, status) = service.state()?;
@@ -78,6 +87,43 @@ fn run(words: &[&str]) -> Result<String, String> {
             service.ask(&Request::Apply(changed))
         }
     }
+}
+
+/// How long to wait for a service that is not there, or that is being restarted.
+const RETRY: Duration = Duration::from_secs(3);
+
+/// Runs a command whenever the OMEN key is pressed. It comes back when somebody else is told about
+/// the key instead.
+fn follow_key(command: &[&str]) -> Result<String, String> {
+    loop {
+        match Service::open() {
+            Ok(mut service) => {
+                service.ask(&Request::Key(true))?;
+                loop {
+                    match service.hear(Duration::from_secs(3600)) {
+                        Ok(Some(Report::Key)) => start(command)?,
+                        Ok(Some(Report::Bye)) => return Ok(String::new()),
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            Err(e) if is_not_there(&e) => {}
+            Err(e) => return Err(why_not(&e)),
+        }
+        thread::sleep(RETRY);
+    }
+}
+
+/// Starts a program without waiting for its end.
+fn start(command: &[&str]) -> Result<(), String> {
+    let [program, args @ ..] = command else { return Ok(()) };
+    let mut child = Command::new(program);
+    child.args(args).stdin(Stdio::null());
+    let mut child = child.spawn().map_err(|e| format!("{program}: {e}"))?;
+    // Somebody has to ask how it went, or it stays in the list of processes.
+    thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// The settings after one command.
@@ -163,16 +209,13 @@ struct Service {
 
 impl Service {
     fn connect() -> Result<Service, String> {
+        Service::open().map_err(|e| why_not(&e))
+    }
+
+    fn open() -> io::Result<Service> {
         let path = std::env::var_os("OMENHUB_SOCKET").map_or_else(|| PathBuf::from(SOCKET), PathBuf::from);
-        let stream = UnixStream::connect(&path).map_err(|e| match e.kind() {
-            ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
-                "omenhubd is not running; start it with: sudo systemctl start omenhubd".to_owned()
-            }
-            ErrorKind::PermissionDenied => "only administrators (group wheel) may use omenhubd".to_owned(),
-            _ => format!("{}: {e}", path.display()),
-        })?;
-        let reader = stream.try_clone().map_err(|e| e.to_string())?;
-        Ok(Service { reader: BufReader::new(reader), stream })
+        let stream = UnixStream::connect(path)?;
+        Ok(Service { reader: BufReader::new(stream.try_clone()?), stream })
     }
 
     /// The next report, or `None` if nothing comes within the time given.
@@ -224,7 +267,7 @@ impl Service {
             match self.hear(left)? {
                 Some(Report::Settings(s)) => settings = s,
                 Some(Report::Status(s)) => status = s,
-                Some(Report::Done(_)) => {}
+                Some(_) => {}
                 None => break,
             }
         }
@@ -232,11 +275,23 @@ impl Service {
     }
 }
 
+fn is_not_there(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused)
+}
+
+fn why_not(error: &io::Error) -> String {
+    match error.kind() {
+        _ if is_not_there(error) => "the service omenhubd is not running".to_owned(),
+        ErrorKind::PermissionDenied => "you are not in the group that may use the service omenhubd".to_owned(),
+        _ => format!("omenhubd: {error}"),
+    }
+}
+
 /// Loads are differences, so this looks twice.
 fn sample() -> Sample {
     let mut sampler = Sampler::new(Root::default());
     sampler.sample(Instant::now());
-    std::thread::sleep(Duration::from_millis(250));
+    thread::sleep(Duration::from_millis(250));
     sampler.sample(Instant::now())
 }
 
@@ -366,7 +421,7 @@ fn json(sample: &Sample, state: Option<&(Settings, Status)>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use omen_core::{GpuBoost, Zone};
+    use omen_core::{GpuBoost, Profile, Zone};
 
     use super::*;
 

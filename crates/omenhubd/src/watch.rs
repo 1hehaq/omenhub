@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io;
 use std::sync::mpsc::SyncSender;
 
-use omen_hw::Root;
+use omen_hw::{Root, is_pressed, omen_key};
 
 use crate::server::Event;
 use crate::service::Change;
@@ -21,6 +21,7 @@ enum Topic {
     Devices,
     Clock,
     Backlight,
+    Key,
 }
 
 /// Passes events on until the process is asked to stop. `stop` is the descriptor from
@@ -35,20 +36,40 @@ pub fn listen(root: &Root, stop: File, events: &SyncSender<Event>) -> io::Result
         }
     };
     let backlight = || sys::writes_to(&root.path(BACKLIGHT)).map(Source::Readable);
+    let key = || {
+        let path = omen_key(root).ok_or(io::ErrorKind::NotFound)?;
+        File::open(path).map(Source::Readable)
+    };
     add(Topic::Profile, Source::attribute(&root.path(PROFILE)));
     add(Topic::Devices, sys::device_events().map(Source::Readable));
     add(Topic::Clock, sys::clock_changes().map(Source::Readable));
     add(Topic::Backlight, backlight());
+    add(Topic::Key, key());
 
     let mut buffer = vec![0; 8 * 1024];
     loop {
         let (i, news) = sys::wait(&sources, &mut buffer)?;
+        let news = match news {
+            Ok(news) => news,
+            // The key went with its driver. The others do not go.
+            Err(_) if topics[i] == Topic::Key => {
+                topics.remove(i);
+                sources.remove(i);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        if topics[i] == Topic::Devices && is_new_input(news) && !topics.contains(&Topic::Key) && let Ok(source) = key() {
+            topics.push(Topic::Key);
+            sources.push(source);
+        }
         let event = match topics[i] {
             Topic::Stop => Some(Event::Stop),
             Topic::Profile => Some(Event::Changed(Change::Profile)),
             Topic::Clock => Some(Event::ClockSet),
             Topic::Backlight => Some(Event::Changed(Change::Backlight)),
             Topic::Devices => device_change(news).map(Event::Changed),
+            Topic::Key => is_pressed(news).then_some(Event::Key),
         };
         if event.as_ref().is_some_and(|e| matches!(e, Event::Changed(Change::Module))) {
             // The old file is gone with the module, and so is the watch on it.
@@ -67,6 +88,11 @@ pub fn listen(root: &Root, stop: File, events: &SyncSender<Event>) -> io::Result
             return Ok(());
         }
     }
+}
+
+/// Whether a new input device was announced, which may be the one with the OMEN key.
+fn is_new_input(message: &[u8]) -> bool {
+    message.starts_with(b"add@") && message.split(|&b| b == 0).any(|f| f == b"SUBSYSTEM=input")
 }
 
 /// What a kernel announcement means here: `ACTION@DEVPATH`, then `KEY=VALUE` pairs, each ended by
@@ -103,5 +129,8 @@ mod tests {
         for other in [&not_yet[..], other, usb, b"", b"garbage", b"\0\0\0"] {
             assert_eq!(device_change(other), None);
         }
+        assert!(is_new_input(b"add@/devices/virtual/input/input31/event18\0ACTION=add\0SUBSYSTEM=input\0"));
+        assert!(!is_new_input(b"remove@/devices/virtual/input/input31\0ACTION=remove\0SUBSYSTEM=input\0"));
+        assert!(!is_new_input(usb));
     }
 }

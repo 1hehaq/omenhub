@@ -19,9 +19,9 @@ pub mod sample {
 
     use super::{App, Scene};
     use crate::app::{Page, Service};
-    use crate::hypr::{Mode, Monitor};
     use crate::link::Absence;
     use crate::now::Now;
+    use crate::screens::{Displays, Mode, Monitor, Screens, Way};
 
     pub const SCENES: &[Scene] = &[
         ("overview", |s| playing(s)),
@@ -64,9 +64,14 @@ pub mod sample {
         ("graphics-discrete", |s| {
             on(s, Page::Graphics);
             (s.status.mux, s.status.mux_next) = (Some(Mux::Discrete), Some(Mux::Hybrid));
-            s.outputs.iter_mut().filter(|o| o.is_internal()).for_each(|o| o.gpu = Maker::Nvidia);
+            let outputs = s.displays.iter_mut().flat_map(|d| &mut d.outputs);
+            outputs.filter(|o| o.is_internal()).for_each(|o| o.gpu = Maker::Nvidia);
         }),
         ("display", |s| on(s, Page::Display)),
+        ("display-elsewhere", |s| {
+            on(s, Page::Display);
+            s.displays.iter_mut().for_each(|d| d.screens = None);
+        }),
         ("battery", |s| on(s, Page::Battery)),
         ("settings", |s| on(s, Page::Settings)),
     ];
@@ -104,7 +109,7 @@ pub mod sample {
             version: env!("CARGO_PKG_VERSION").into(),
             board: "8BCD".into(),
             module: true,
-            caps: Caps { profile: true, fans: true, lighting: true, cpu_limit: true, gpu_boost: true, charge: true, mux: true },
+            caps: Caps { profile: true, fans: true, lighting: true, cpu_limit: true, gpu_boost: true, charge: true, mux: true, key: true },
             profile: Some(profile),
             fan_state: Some(fan),
             mux: Some(Mux::Hybrid),
@@ -120,14 +125,16 @@ pub mod sample {
         s.settings.tuning_mut(Profile::Performance).fan_mode = FanMode::Curve;
         s.settings.tuning_mut(Profile::Performance).cpu_limit = Some(55);
         s.settings.battery.limit = Some(80);
-        s.theme = Some(Rgb::new(0xf3, 0x8d, 0x70));
+        s.accent = Some(Rgb::new(0xf3, 0x8d, 0x70));
         s.pick_zone(None);
-        s.hooks = [Some(true), Some(false)];
+        s.has_key = true;
         s.at_boot = Some(true);
-        let output = |name: &str| Output { name: name.into(), gpu: Maker::Amd };
-        s.outputs = vec![output("eDP-1"), output("DP-1")];
+        let output = |name: &str, model: &str| {
+            Output { name: name.into(), gpu: Maker::Amd, model: Some(model.into()), size: Some((1920, 1080)) }
+        };
+        let outputs = vec![output("eDP-1", "LP161WF1-SPF1"), output("DP-1", "MSI MP2412")];
         let mode = |rate| Mode { width: 1920, height: 1080, rate };
-        s.monitors = Some(vec![
+        let monitors = vec![
             Monitor {
                 name: "eDP-1".into(),
                 model: "LG Display 0x076D".into(),
@@ -135,7 +142,6 @@ pub mod sample {
                 scale: 1.0,
                 vrr: true,
                 modes: vec![mode(165.0), mode(60.0)],
-                ..Monitor::default()
             },
             Monitor {
                 name: "DP-1".into(),
@@ -145,7 +151,8 @@ pub mod sample {
                 modes: [100.0, 85.0, 75.0, 60.0, 50.0].map(mode).into(),
                 ..Monitor::default()
             },
-        ]);
+        ];
+        s.displays = Some(Displays { screens: Some(Screens { way: Way::Wlr, monitors }), outputs });
     }
 
     fn sample(t: f32, busy: f32) -> Sample {

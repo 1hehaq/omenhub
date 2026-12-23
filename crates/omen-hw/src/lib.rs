@@ -10,6 +10,7 @@ mod gpu;
 mod gpu_helper;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
+mod key;
 mod machine;
 mod nvml;
 mod outputs;
@@ -22,6 +23,7 @@ pub use controls::{Controls, FanCommand};
 pub use cpu::Core;
 pub use gpu::GpuWatch;
 pub use gpu_helper::serve_gpu_helper;
+pub use key::{is_pressed, omen_key};
 pub use machine::Machine;
 pub use outputs::{Maker, Output, outputs};
 pub use rates::Rates;

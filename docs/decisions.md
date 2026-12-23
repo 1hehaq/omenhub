@@ -26,7 +26,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 |---|---|---|
 | The processor's power is read from the AMD graphics driver | on this chip it is the power of the whole package, and anybody may read it | the number includes the graphics part of the processor |
 | When the service ends, the two graphics switches go back to what the profile wants | `hp-wmi` offers no profiles after a start that finds any other combination | two needless calls |
-| The profile you chose for a power source is set once more if something else changes it within five seconds | Omarchy remembers a profile for each power source, too, and sets its own about a second after the charger came or went | whoever presses Fn+P in those five seconds has to press it twice |
+| The profile you chose for a power source is set once more if something else changes it within five seconds | some desktops remember a profile for each power source, too, and set theirs about a second after the charger came or went | whoever presses Fn+P in those five seconds has to press it twice |
 | The battery's switch stays on "do not charge" only when the laptop is switched off with a limit set | a stopped service would otherwise leave charging off | after a crash the battery may charge past the limit |
 | The first power reading of the NVIDIA chip after it wakes is left out if it is above 1.5 times its limit | it says 588 W, also in `nvidia-smi` | a real peak above 165 W is missing for a second |
 | NVIDIA's library is asked by a small process without rights | inside the service it took 27 MB, and a hang would have stopped the fan control | one process start each time the chip wakes |
@@ -72,8 +72,11 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | In a narrow window the sidebar gives way, whatever width it was dragged to | every page is laid out for a least width | – |
 | Refresh rates that have no room side by side come as a menu | some screens have a dozen | – |
 | Dragging a curve is tested through its functions, and by hand with a real pointer on an invisible desktop | the shape of a drag is hard to judge from numbers | a wrong grip area would be seen, not tested |
-| Hyprland is asked in its text form, not in JSON | one small parser instead of a library | if the text changes, the Display page loses its rates |
-| A refresh rate is set through Omarchy's own tool, or else through Hyprland, and then read back | Omarchy keeps it after a restart | without Omarchy it lasts until you log out |
+| Screens are asked in the way of the desktop that runs: a Wayland protocol that many share, the services of GNOME and Cinnamon, the commands of KDE and X11. Whoever answers is taken | no single way reaches them all, and none of them needs to be named by the user | a desktop with a way of its own shows its screens but no rates |
+| A refresh rate counts as set when the desktop says that it runs | a screen goes dark for a moment and may come back as it was | – |
+| Screens are read every three seconds, only on the pages that show them, and on a thread of their own | a desktop that takes its time must not hold up the window | a change made elsewhere shows up three seconds later |
+| The service listens to the OMEN key, and a helper in your session is told | reading keys needs rights that no window should have; a shortcut would have to be written into the settings of every desktop there is | with two helpers only the one started last is told |
+| The helper is started by the autostart folder | all desktops know it | small window managers without it need one line in their own start file |
 | No page for the network booster and the "optimizer" of OMEN Gaming Hub | they manage Windows programs, not the laptop | two pages less |
 
 ## Building
@@ -90,10 +93,9 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 Small things that are known and were left as they are:
 
 - With the keyboard, the focus can land on the mode switch while it is disabled.
-- Changing the refresh rate was tried against a stand-in, not on a real screen.
+- Refresh rates: reading was tried on Hyprland and X11, setting on Sway without a real screen. GNOME and
+  Cinnamon were tried against a stand-in, KDE Plasma against a copy of its answer.
 - The copy of the README in `/usr/share/doc` has no pictures next to it.
-- The theme script always sets the Still effect, so a change of theme ends Breathing, and it takes the
-  light again after you gave it up.
 - If the window is hidden in the very moment it connects, the service keeps looking once a second until
   the window is shown and hidden again.
 - If the mode changes by itself in the middle of dragging a curve, the curve ends up in the new mode.

@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn nvidia_is_left_alone_unless_it_is_the_only_one() {
-        let screen = |name: &str, gpu| Output { name: name.into(), gpu };
+        let screen = |name: &str, gpu| Output { name: name.into(), gpu, ..Output::default() };
         let (panel, desk) = (screen("eDP-1", Maker::Amd), screen("HDMI-A-1", Maker::Nvidia));
         assert!(nvidia_is_spare(std::slice::from_ref(&panel)));
         assert!(nvidia_is_spare(&[panel, desk.clone()]), "the desktop is drawn by the panel's chip");

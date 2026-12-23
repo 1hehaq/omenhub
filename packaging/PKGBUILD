@@ -11,7 +11,6 @@ optdepends=(
   'gcc: build the kernel module, which most controls need'
   'make: build the kernel module, which most controls need'
   'linux-headers: build the kernel module for the linux kernel'
-  'linux-omarchy-headers: build the kernel module for the linux-omarchy kernel'
   'nvidia-utils: temperature, load and power of the NVIDIA chip'
 )
 install=omenhub.install

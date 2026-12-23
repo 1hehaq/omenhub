@@ -6,7 +6,7 @@ use rune_theme_opencode::icons as ic;
 
 use super::{fact, start_service};
 use crate::app::{App, Service};
-use crate::desktop::{self, Hook};
+use crate::desktop;
 use crate::icons;
 use crate::link::Absence;
 use crate::now::Degrees;
@@ -17,7 +17,7 @@ use crate::ui::{about_text, card, list, section, setting};
 pub fn view(s: &App, look: &Look, parts: &mut Vec<El>) {
     let k = look.k;
     parts.push(section(k, "Appearance", None, appearance(s, look)));
-    parts.push(section(k, "Desktop", None, hooks(s, look)));
+    parts.push(section(k, "Desktop", None, desktop(s, look)));
     parts.push(section(k, "Service", None, service(s, look)));
     parts.push(section(k, "About", None, about(s, look)));
 }
@@ -44,36 +44,24 @@ fn appearance(s: &App, look: &Look) -> El {
     ])
 }
 
-fn hooks(s: &App, look: &Look) -> El {
+fn desktop(s: &App, look: &Look) -> El {
     let k = look.k;
-    let hook = |hook: Hook, title: &str, about: &str, elsewhere: &str| {
-        let state = s.hooks[hook as usize];
-        let switch = Switch::new(state == Some(true))
-            .key(title.to_owned())
-            .label(title)
-            .hide_label()
-            .disabled(state.is_none())
-            .on_toggle(move |s: &mut App| {
-                let on = s.hooks[hook as usize] != Some(true);
-                s.set_hook(hook, on);
-            })
-            .build(k);
-        setting(k, title, title, if state.is_none() { elsewhere } else { about }, switch)
+    let title = "OMEN key opens omenhub";
+    let about = if s.service != Service::Here {
+        "Needs the omenhub service, which listens to the key."
+    } else if s.status.caps.key {
+        "A small helper waits for it. Your desktop starts the helper at every login."
+    } else {
+        "This laptop does not report an OMEN key."
     };
-    list(k, "hooks", [
-        hook(
-            Hook::OmenKey,
-            "OMEN key opens omenhub",
-            "Adds one line to your Hyprland key bindings. Switching this off removes it.",
-            "Needs Omarchy. Elsewhere, bind XF86Launch2 to the command omenhub.",
-        ),
-        hook(
-            Hook::Theme,
-            "Keyboard follows the desktop theme",
-            "Colours the keyboard whenever you change the Omarchy theme. Switching this off removes the hook.",
-            "Needs Omarchy.",
-        ),
-    ])
+    let switch = Switch::new(s.has_key)
+        .key("omen-key")
+        .label(title)
+        .hide_label()
+        .disabled(s.busy || !s.has_key && !s.status.caps.key)
+        .on_toggle(|s: &mut App| s.set_key(!s.has_key))
+        .build(k);
+    list(k, "desktop", [setting(k, "omen-key", title, about, switch)])
 }
 
 fn service(s: &App, look: &Look) -> El {

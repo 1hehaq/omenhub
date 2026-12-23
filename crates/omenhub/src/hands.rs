@@ -6,11 +6,11 @@ use omen_hw::{Charge, Machine, Memory, Rates};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::{self, App, Page};
-use crate::hypr::Mode;
 use crate::link::{Absence, News};
 use crate::now::{Degrees, Now};
 use crate::prefs::{Appearance, Prefs};
 use crate::scenes::SCENES;
+use crate::screens::Mode;
 use crate::ui::chart::Range;
 
 /// Something that happens to the app or the window, and what it is called when a test fails.
@@ -92,7 +92,7 @@ fn work(rt: &mut Runtime<App>, control: &ElementInfo, done: impl Fn(&App) -> boo
 /// Everything that a control can change.
 fn kept(s: &App) -> String {
     let laptop = (&s.settings, s.status.profile, &s.trouble, s.busy);
-    let window = (s.page, s.prefs, s.sidebar, &s.menus, s.asking, s.zone, s.hsv, &s.typed, s.hooks, s.editor.fan);
+    let window = (s.page, s.prefs, s.sidebar, &s.menus, s.asking, s.zone, s.hsv, &s.typed, s.has_key, s.editor.fan);
     format!("{laptop:?} {window:?}")
 }
 
@@ -139,8 +139,7 @@ const DOES: &[Does] = &[
     ("settings", "Light", |s| s.prefs.appearance == Appearance::Light),
     ("settings", "Dark", |s| s.prefs.appearance == Appearance::Dark),
     ("settings", "°F", |s| s.prefs.degrees == Degrees::Fahrenheit),
-    ("settings", "OMEN key opens omenhub", |s| s.hooks == [Some(false), Some(false)]),
-    ("settings", "Keyboard follows the desktop theme", |s| s.hooks == [Some(true), Some(true)]),
+    ("settings", "OMEN key opens omenhub", |s| !s.has_key),
     ("settings", "Start with the laptop", |s| s.busy),
 ];
 
@@ -442,7 +441,8 @@ fn a_menu_closes_without_a_choice() {
 fn many_refresh_rates_come_as_a_menu() {
     let mut s = scene("display");
     let rates = [240.0, 200.0, 180.0, 165.0, 144.0, 120.0, 100.0, 85.0, 75.0, 60.0, 50.0, 30.0];
-    let screen = &mut s.monitors.as_mut().expect("screens")[1];
+    let screens = s.displays.as_mut().and_then(|d| d.screens.as_mut()).expect("screens");
+    let screen = &mut screens.monitors[1];
     screen.modes = rates.map(|rate| Mode { rate, ..screen.mode }).into();
     let mut rt = window(s, app::MIN_SIZE);
     for across in [app::MIN_SIZE.0, 1056.0, app::SIZE.0] {

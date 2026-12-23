@@ -31,7 +31,7 @@ shows what it measured.*
 | Graphics switch | ✓ | Hybrid or NVIDIA only, after a restart |
 | Readings | ✓ | the same and more, with a history of up to an hour |
 | Battery charge limit | – | 50 to 95 % |
-| Refresh rate | – | for each monitor, on Hyprland |
+| Refresh rate | – | for each monitor, on [most desktops](#on-your-desktop) |
 | Modes for charger and battery | – | ✓ |
 | Command line | – | `omenctl` |
 
@@ -115,19 +115,35 @@ omenctl fan curve                or auto, max, or a speed such as 3500
 omenctl cpu 45                   watts, or default
 omenctl light static 00c0ff ffffff 3d7bff 6a4cff   left, WASD, centre, right
 omenctl charge 80                percent, or off
+omenctl key COMMAND              run a command when the OMEN key is pressed
 ```
 
 `omenctl --help` lists the rest.
 
-## On Omarchy
+## On your desktop
 
-*Settings* has two switches that are off until you want them. One lets the **OMEN key** open omenhub,
-through a line in `~/.config/hypr/bindings.lua`. The other gives the keyboard the colour of your
-**theme**, through a script in `~/.config/omarchy/hooks/theme-set.d`. Switching them off removes
-exactly that. Omarchy's brightness keys for the keyboard work as they are.
+omenhub looks the same everywhere and needs no particular desktop. These parts ask yours:
 
-Omarchy remembers a power profile for the charger and one for the battery. omenhub leaves that to
-Omarchy until you choose a profile under *Battery*, *Profile by power source*. From then on yours counts.
+- **The OMEN key** opens omenhub once you switch that on under *Settings*. A small helper then waits for
+  the key, and your desktop starts it at every login from `~/.config/autostart`. A window manager that
+  starts nothing from there needs the line `omenctl key omenhub` in its own start file.
+- **Refresh rates** can be set wherever the desktop lets other programs do that:
+
+  | | |
+  |---|---|
+  | GNOME, Cinnamon | asks you whether to keep the change |
+  | KDE Plasma | keeps it |
+  | Hyprland, Sway, COSMIC, niri, labwc, Wayfire, river | until you log out |
+  | X11 with any window manager | until you log out |
+  | others on Wayland | shown, but not set |
+
+- **The accent colour** you chose in your desktop is one of the ready-made colours for the keyboard.
+- **Power modes** are the kernel's own, so the menu of your desktop, Fn+P and omenhub always agree. If
+  your desktop remembers a mode for the charger and one for the battery, omenhub leaves that to it until
+  you choose one under *Battery*, *Profile by power source*. From then on yours counts.
+
+If your desktop runs a script when its theme changes, the keyboard can follow with one line in it:
+`omenctl light static 3d7bff`.
 
 ## What it costs
 

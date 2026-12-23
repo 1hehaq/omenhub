@@ -7,13 +7,14 @@ mod gpu;
 #[cfg(test)]
 mod hands;
 mod history;
-mod hypr;
 mod icons;
 mod link;
+mod lookout;
 mod now;
 mod pages;
 mod prefs;
 mod scenes;
+mod screens;
 mod theme;
 mod ui;
 

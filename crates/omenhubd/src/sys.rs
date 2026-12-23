@@ -5,6 +5,7 @@ use std::ffi::{CString, c_int, c_short, c_uint, c_ulong};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
@@ -34,7 +35,16 @@ struct Timespec {
 #[repr(C)]
 struct SigSet([u64; 16]);
 
+/// Who is at the other end of a socket.
+#[repr(C)]
+struct Ucred {
+    pid: c_int,
+    uid: c_uint,
+    gid: c_uint,
+}
+
 unsafe extern "C" {
+    fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut Ucred, length: *mut c_uint) -> c_int;
     fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
     fn pthread_sigmask(how: c_int, set: *const SigSet, old: *mut SigSet) -> c_int;
     fn signalfd(fd: c_int, mask: *const SigSet, flags: c_int) -> c_int;
@@ -99,6 +109,17 @@ pub fn writes_to(path: &Path) -> io::Result<File> {
     // SAFETY: the path is a C string that lives until the call returns.
     let watch = unsafe { inotify_add_watch(file.as_raw_fd(), path.as_ptr(), IN_MODIFY) };
     if watch >= 0 { Ok(file) } else { Err(io::Error::last_os_error()) }
+}
+
+/// The user whose program opened this connection.
+pub fn user_of(stream: &UnixStream) -> io::Result<u32> {
+    const SOL_SOCKET: c_int = 1;
+    const SO_PEERCRED: c_int = 17;
+    let mut peer = Ucred { pid: 0, uid: 0, gid: 0 };
+    let mut length = size_of::<Ucred>() as c_uint;
+    // SAFETY: `peer` is a ucred of exactly the length given.
+    let got = unsafe { getsockopt(stream.as_raw_fd(), SOL_SOCKET, SO_PEERCRED, &mut peer, &mut length) };
+    if got == 0 { Ok(peer.uid) } else { Err(io::Error::last_os_error()) }
 }
 
 /// How long the machine has slept since it was started.
@@ -166,8 +187,11 @@ impl Source {
     }
 }
 
+/// What a source said, or why it says nothing any more.
+type News<'b> = io::Result<&'b [u8]>;
+
 /// Waits until one of the sources has news, takes it, and returns which one and what it said.
-pub fn wait<'b>(sources: &[Source], buffer: &'b mut [u8]) -> io::Result<(usize, &'b [u8])> {
+pub fn wait<'b>(sources: &[Source], buffer: &'b mut [u8]) -> io::Result<(usize, News<'b>)> {
     loop {
         let mut fds: Vec<PollFd> = sources.iter().map(Source::poll_fd).collect();
         // SAFETY: `fds` is an array of that many pollfd structures.
@@ -179,8 +203,8 @@ pub fn wait<'b>(sources: &[Source], buffer: &'b mut [u8]) -> io::Result<(usize, 
             return Err(error);
         }
         if let Some(i) = fds.iter().position(|fd| fd.revents != 0) {
-            let n = sources[i].take(buffer)?;
-            return Ok((i, &buffer[..n]));
+            let taken = sources[i].take(buffer);
+            return Ok((i, taken.map(|n| &buffer[..n])));
         }
     }
 }

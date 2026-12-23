@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use omen_core::{Caps, Mux, Profile, RPM_FLOOR, RPM_TOP, Rgb};
 
+use crate::key::omen_key;
 use crate::sys::{Root, number, text};
 
 /// What omenhub's own kernel module offers.
@@ -51,6 +52,7 @@ impl Controls {
             gpu_boost: module("gpu_power"),
             charge: module("charge_mode"),
             mux: self.root.path(MUX).exists(),
+            key: omen_key(&self.root).is_some(),
         }
     }
 
@@ -233,7 +235,16 @@ mod tests {
     fn with_the_module_everything_is_there() {
         let f = Fixture::new();
         let c = Controls::new(f.root());
-        let all = Caps { profile: true, fans: true, lighting: true, cpu_limit: true, gpu_boost: true, charge: true, mux: true };
+        let all = Caps {
+            profile: true,
+            fans: true,
+            lighting: true,
+            cpu_limit: true,
+            gpu_boost: true,
+            charge: true,
+            mux: true,
+            key: false,
+        };
         assert_eq!(c.caps(), all);
         assert_eq!(c.zone_colors(), Some(vec![Rgb::new(0xFF, 0, 0); 4]));
         assert_eq!(c.backlight(), Some(100));

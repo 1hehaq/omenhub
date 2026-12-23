@@ -32,6 +32,8 @@ pub enum Event {
     Said(u64, Result<Request, String>),
     Left(u64),
     Changed(Change),
+    /// The OMEN key was pressed.
+    Key,
     /// The clock was set, or the machine woke up.
     ClockSet,
     Stop,
@@ -40,7 +42,10 @@ pub enum Event {
 #[derive(Debug)]
 struct Client {
     id: u64,
+    user: u32,
     stream: UnixStream,
+    /// Whether it is told about the OMEN key.
+    has_key: bool,
     /// What it was sent last, once it has asked to watch.
     seen: Option<(Option<Arc<Settings>>, Status)>,
     /// Counts the client in for as long as either of its halves lives.
@@ -120,6 +125,9 @@ pub fn run(service: &mut Service, queue: &Receiver<Event>, events: &SyncSender<E
                     }
                 }
                 Event::Said(id, request) => {
+                    if let Ok(Request::Key(on)) = request {
+                        give_key(&mut clients, id, on);
+                    }
                     let watch = matches!(request, Ok(Request::Watch));
                     let result = request.and_then(|r| serve(service, now(), r));
                     if let Some(client) = clients.iter_mut().find(|c| c.id == id) {
@@ -134,6 +142,11 @@ pub fn run(service: &mut Service, queue: &Receiver<Event>, events: &SyncSender<E
                 }
                 Event::Left(id) => drop_client(&mut clients, id),
                 Event::Changed(change) => service.changed(now(), change),
+                Event::Key => {
+                    let gone: Vec<u64> =
+                        clients.iter_mut().filter(|c| c.has_key).filter_map(|c| c.send(&Report::Key).is_err().then_some(c.id)).collect();
+                    gone.into_iter().for_each(|id| drop_client(&mut clients, id));
+                }
                 Event::ClockSet => {}
                 Event::Stop => return,
             }
@@ -167,16 +180,30 @@ pub fn run(service: &mut Service, queue: &Receiver<Event>, events: &SyncSender<E
 
 fn serve(service: &mut Service, now: Duration, request: Request) -> Result<(), String> {
     match request {
-        Request::Watch => Ok(()),
+        Request::Watch | Request::Key(_) => Ok(()),
         Request::Apply(settings) => service.apply(now, settings),
         Request::Profile(profile) => service.choose_profile(now, profile),
         Request::Mux(mux) => service.choose_mux(mux),
     }
 }
 
+/// Tells one client of a user about the OMEN key from now on, or none, so that one press never does
+/// two things.
+fn give_key(clients: &mut [Client], id: u64, on: bool) {
+    let Some(user) = clients.iter().find(|c| c.id == id).map(|c| c.user) else { return };
+    for client in clients.iter_mut().filter(|c| c.user == user) {
+        let had = std::mem::replace(&mut client.has_key, on && client.id == id);
+        if had && !client.has_key {
+            // If it is gone, its reader says so.
+            let _ = client.send(&Report::Bye);
+        }
+    }
+}
+
 /// Starts to listen to a new client.
 fn welcome(stream: UnixStream, id: u64, events: SyncSender<Event>, place: Arc<()>) -> Option<Client> {
     stream.set_write_timeout(Some(PATIENCE)).ok()?;
+    let user = sys::user_of(&stream).ok()?;
     let reader = stream.try_clone().ok()?;
     let held = place.clone();
     let listen = move || {
@@ -200,7 +227,7 @@ fn welcome(stream: UnixStream, id: u64, events: SyncSender<Event>, place: Arc<()
         let _ = events.send(Event::Left(id));
     };
     thread::Builder::new().name("client".into()).stack_size(READER_STACK).spawn(listen).ok()?;
-    Some(Client { id, stream, seen: None, _place: place })
+    Some(Client { id, user, stream, has_key: false, seen: None, _place: place })
 }
 
 fn drop_client(clients: &mut Vec<Client>, id: u64) {
@@ -340,6 +367,30 @@ mod tests {
         rig.f.set("/sys/firmware/acpi/platform_profile", "performance");
         rig.events.send(Event::Changed(Change::Profile)).expect("send");
         a.hear_status(|s| s.profile == Some(Profile::Performance));
+    }
+
+    #[test]
+    fn one_press_of_the_key_reaches_one_listener() {
+        let rig = Rig::new();
+        let press = || rig.events.send(Event::Key).expect("running");
+        let [mut old, mut new, mut switch] = [(); 3].map(|()| Friend::new(&rig.socket));
+        old.ask(&Request::Key(true)).expect("listening");
+        press();
+        assert_eq!(old.hear(), Report::Key);
+        new.ask(&Request::Key(true)).expect("listening");
+        assert_eq!(old.hear(), Report::Bye);
+        press();
+        assert_eq!(new.hear(), Report::Key);
+        switch.ask(&Request::Key(false)).expect("off");
+        assert_eq!(new.hear(), Report::Bye);
+        press();
+        // Nobody is told, and nobody has been told more than that.
+        for friend in [&mut old, &mut new, &mut switch] {
+            friend.ask(&Request::Key(false)).expect("still served");
+            friend.stream.set_read_timeout(Some(Duration::from_millis(30))).expect("timeout");
+            assert!(Report::read(&mut friend.reader).is_err(), "something else was said");
+        }
+        assert_eq!(rig.f.writes(), Vec::<String>::new());
     }
 
     #[test]

@@ -45,6 +45,8 @@ pub struct Caps {
     pub gpu_boost: bool,
     pub charge: bool,
     pub mux: bool,
+    /// The OMEN key, which the service can listen to.
+    pub key: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -116,8 +118,9 @@ impl Status {
         w.put("board", &self.board);
         w.put("module", yes_no(self.module));
         w.put_some("module.note", self.module_note.as_ref());
-        for (name, on) in self.caps.named() {
-            w.put(format_args!("can.{name}"), yes_no(on));
+        let mut caps = self.caps;
+        for (name, on) in caps.named() {
+            w.put(format_args!("can.{name}"), yes_no(*on));
         }
         w.put_some("profile", self.profile);
         w.put_some("fan.state", self.fan_state);
@@ -186,8 +189,9 @@ impl Status {
                 "light.colors" => s.colors = Some(four_colors(value)?),
                 "alert" => s.alert = Some(value.to_owned()),
                 _ => {
-                    if let Some(name) = key.strip_prefix("can.") {
-                        s.caps.set(name, parse_yes_no(value)?);
+                    let mut caps = s.caps.named().into_iter();
+                    if let Some((_, on)) = key.strip_prefix("can.").and_then(|can| caps.find(|(name, _)| *name == can)) {
+                        *on = parse_yes_no(value)?;
                     }
                 }
             }
@@ -200,29 +204,18 @@ impl Status {
 }
 
 impl Caps {
-    fn named(&self) -> [(&'static str, bool); 7] {
+    /// What each is called in the text form.
+    fn named(&mut self) -> [(&'static str, &mut bool); 8] {
         [
-            ("profile", self.profile),
-            ("fans", self.fans),
-            ("lighting", self.lighting),
-            ("cpu_limit", self.cpu_limit),
-            ("gpu_boost", self.gpu_boost),
-            ("charge", self.charge),
-            ("mux", self.mux),
+            ("profile", &mut self.profile),
+            ("fans", &mut self.fans),
+            ("lighting", &mut self.lighting),
+            ("cpu_limit", &mut self.cpu_limit),
+            ("gpu_boost", &mut self.gpu_boost),
+            ("charge", &mut self.charge),
+            ("mux", &mut self.mux),
+            ("key", &mut self.key),
         ]
-    }
-
-    fn set(&mut self, name: &str, on: bool) {
-        match name {
-            "profile" => self.profile = on,
-            "fans" => self.fans = on,
-            "lighting" => self.lighting = on,
-            "cpu_limit" => self.cpu_limit = on,
-            "gpu_boost" => self.gpu_boost = on,
-            "charge" => self.charge = on,
-            "mux" => self.mux = on,
-            _ => {}
-        }
     }
 }
 
@@ -249,7 +242,17 @@ mod tests {
             board: "8BCD".into(),
             module: true,
             module_note: Some("The kernel refused it.".into()),
-            caps: Caps { profile: true, fans: true, lighting: true, mux: true, ..Caps::default() },
+            // Every one, so that none can be forgotten on the way.
+            caps: Caps {
+                profile: true,
+                fans: true,
+                lighting: true,
+                cpu_limit: true,
+                gpu_boost: true,
+                charge: true,
+                mux: true,
+                key: true,
+            },
             profile: Some(Profile::Performance),
             fan_state: Some(FanState::HeatFloor),
             fan_target: Some([4500, 3700]),

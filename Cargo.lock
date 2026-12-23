@@ -79,6 +79,8 @@ dependencies = [
  "omen-core",
  "omen-hw",
  "rune",
+ "rune-dbus",
+ "rune-json",
  "rune-kit",
  "rune-theme-opencode",
 ]

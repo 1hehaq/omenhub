@@ -122,8 +122,8 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
     let across = if two { 2 } else { 1 };
     let inner = (width - 12.0 * (across as f32 - 1.0)) / across as f32 - 40.0;
     let mut sets: Vec<El> = Vec::new();
-    if let Some(color) = s.theme {
-        sets.push(set(look, "Desktop theme", [color; 4], light.colors == [color; 4], able));
+    if let Some(color) = s.accent {
+        sets.push(set(look, "Desktop accent", [color; 4], light.colors == [color; 4], able));
     }
     for (name, colors) in PRESETS {
         let mut colors = preset(colors);
