@@ -481,6 +481,15 @@ fn brightness_keys_change_the_setting() {
 }
 
 #[test]
+fn a_change_of_something_else_does_not_touch_the_light() {
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Static)));
+    sim.run(5);
+    sim.writes();
+    sim.apply(|s| s.automation.on_battery = Some(Profile::Eco)).expect("applied");
+    assert_eq!(sim.writes(), Vec::<String>::new());
+}
+
+#[test]
 fn a_light_that_is_let_go_stays_lit_and_is_taken_up_afresh() {
     let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Breathing)));
     sim.run(7);

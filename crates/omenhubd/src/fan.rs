@@ -556,6 +556,37 @@ mod tests {
     }
 
     #[test]
+    fn refusals_only_count_in_a_row() {
+        let mut sim = Sim::new(FanMode::Manual);
+        for _ in 0..PATIENCE {
+            sim.step();
+            sim.engine.carried_out(false);
+            sim.step();
+            sim.engine.carried_out(true);
+        }
+        assert_eq!(sim.step().state, FanState::Manual);
+    }
+
+    #[test]
+    fn choosing_a_mode_again_is_a_fresh_start() {
+        let mut sim = Sim::new(FanMode::Manual);
+        for _ in 0..PATIENCE {
+            sim.step();
+            sim.engine.carried_out(false);
+        }
+        assert_eq!(sim.step().state, FanState::Fallback);
+        sim.tuning.fan_mode = FanMode::Curve;
+        sim.step();
+        sim.engine.carried_out(false);
+        assert_eq!(sim.step().state, FanState::Curve, "one refusal is no reason to give up");
+
+        sim.reading.rpm = Some([0, 2500]);
+        assert_eq!(sim.run(15).state, FanState::Fallback);
+        sim.tuning.fan_mode = FanMode::Manual;
+        assert_eq!(sim.run(5).state, FanState::Manual, "it gets the time to start turning");
+    }
+
+    #[test]
     fn no_order_is_ever_below_the_floor() {
         for mode in [FanMode::Curve, FanMode::Manual] {
             let mut sim = Sim::new(mode);
