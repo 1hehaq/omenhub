@@ -55,7 +55,7 @@ impl Battery {
 }
 
 /// The laptop's battery and whether the charger is connected.
-pub(crate) fn sample(root: &Root) -> (Option<Battery>, Option<bool>) {
+pub fn power(root: &Root) -> (Option<Battery>, Option<bool>) {
     let mut battery = None;
     let mut on_ac = None;
     for dir in root.list("/sys/class/power_supply") {
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn the_laptops_battery() {
         let f = Fixture::new();
-        let (battery, on_ac) = sample(&f.root());
+        let (battery, on_ac) = power(&f.root());
         let b = battery.expect("a battery");
         assert_eq!((b.percent, b.charge, on_ac), (100, Charge::Full, Some(true)));
         assert_eq!((b.energy_full, b.energy_design), (Some(63.31), Some(83.0)));
@@ -119,7 +119,7 @@ mod tests {
         f.set(&format!("{BAT}/energy_now"), "31655000");
         f.set(&format!("{BAT}/power_now"), "20000000");
         f.set(&format!("{BAT}/status"), "Discharging");
-        let hours = |limit| sample(&f.root()).0.expect("battery").hours_left(limit);
+        let hours = |limit| power(&f.root()).0.expect("battery").hours_left(limit);
         assert!((hours(100).expect("time") - 1.5828).abs() < 1e-3);
         f.set(&format!("{BAT}/status"), "Charging");
         assert!((hours(80).expect("time") - 0.9497).abs() < 1e-3, "charging stops at the limit");
@@ -133,6 +133,6 @@ mod tests {
         f.set("/sys/class/power_supply/hidpp_battery_0/type", "Battery");
         f.set("/sys/class/power_supply/hidpp_battery_0/scope", "Device");
         f.set("/sys/class/power_supply/hidpp_battery_0/capacity", "40");
-        assert_eq!(sample(&f.root()), (None, Some(true)));
+        assert_eq!(power(&f.root()), (None, Some(true)));
     }
 }

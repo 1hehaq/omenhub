@@ -4,9 +4,12 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use omen_hw::{GpuWatch, Root};
+use omen_hw::{GpuWatch, Root, serve_gpu_helper};
 
 fn main() {
+    if serve_gpu_helper() {
+        return;
+    }
     let seconds = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(40);
     let mut watch = GpuWatch::new(Root::default());
     for i in 0..seconds {

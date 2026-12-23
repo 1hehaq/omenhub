@@ -35,58 +35,54 @@ struct Memory {
     used: u64,
 }
 
-/// The library's functions, with the names and types of `nvml.h`.
-struct Library {
-    init: unsafe extern "C" fn() -> Status,
-    shutdown: unsafe extern "C" fn() -> Status,
-    handle: unsafe extern "C" fn(*const c_char, *mut Handle) -> Status,
-    temperature: unsafe extern "C" fn(Handle, c_uint, *mut c_uint) -> Status,
-    utilization: unsafe extern "C" fn(Handle, *mut Utilization) -> Status,
-    power: unsafe extern "C" fn(Handle, *mut c_uint) -> Status,
-    power_limit: unsafe extern "C" fn(Handle, *mut c_uint) -> Status,
-    clock: unsafe extern "C" fn(Handle, c_uint, *mut c_uint) -> Status,
-    memory: unsafe extern "C" fn(Handle, *mut Memory) -> Status,
+/// Declares the functions of the library once: the field, the symbol and the type nvml.h gives it.
+macro_rules! library {
+    ($($field:ident = $symbol:literal: $type:ty;)+) => {
+        /// The functions of `libnvidia-ml` used here.
+        struct Library {
+            $($field: $type,)+
+        }
+
+        impl Library {
+            /// Loads the library the first time and keeps it. Loading alone does not touch the GPU.
+            fn get() -> Option<&'static Library> {
+                static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+                // A missing library is remembered too: it will not appear while we run.
+                LIBRARY.get_or_init(Library::load).as_ref()
+            }
+
+            fn load() -> Option<Library> {
+                // SAFETY: the name is a C string and the flag is one glibc defines. The library's
+                // own initialisers have no requirements towards the program loading it.
+                let library = unsafe { dlopen(c"libnvidia-ml.so.1".as_ptr(), RTLD_NOW) };
+                if library.is_null() {
+                    return None;
+                }
+                let symbol = |name: &CStr| {
+                    // SAFETY: `library` came from dlopen and is never closed; the name is a C string.
+                    let f = unsafe { dlsym(library, name.as_ptr()) };
+                    (!f.is_null()).then_some(f)
+                };
+                Some(Library {
+                    // SAFETY: the pointer is the exported function of that name, and NVML keeps
+                    // these functions as nvml.h declares them.
+                    $($field: unsafe { std::mem::transmute::<*mut c_void, $type>(symbol($symbol)?) },)+
+                })
+            }
+        }
+    };
 }
 
-impl Library {
-    /// Loads the library the first time and keeps it. Loading alone does not touch the GPU.
-    fn get() -> Option<&'static Library> {
-        static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
-        // A missing library is remembered too: it will not appear while we run.
-        LIBRARY.get_or_init(Library::load).as_ref()
-    }
-
-    fn load() -> Option<Library> {
-        // SAFETY: the name is a C string and the flag is one glibc defines. The library's own
-        // initialisers have no requirements towards the program loading it.
-        let library = unsafe { dlopen(c"libnvidia-ml.so.1".as_ptr(), RTLD_NOW) };
-        if library.is_null() {
-            return None;
-        }
-        let symbol = |name: &CStr| {
-            // SAFETY: `library` came from dlopen and is never closed; the name is a C string.
-            let f = unsafe { dlsym(library, name.as_ptr()) };
-            (!f.is_null()).then_some(f)
-        };
-        macro_rules! function {
-            ($name:literal) => {
-                // SAFETY: the pointer is the exported function of that name, and the field it is
-                // stored in has the type nvml.h declares for it. NVML keeps these for ever.
-                unsafe { std::mem::transmute::<*mut c_void, _>(symbol($name)?) }
-            };
-        }
-        Some(Library {
-            init: function!(c"nvmlInit_v2"),
-            shutdown: function!(c"nvmlShutdown"),
-            handle: function!(c"nvmlDeviceGetHandleByPciBusId_v2"),
-            temperature: function!(c"nvmlDeviceGetTemperature"),
-            utilization: function!(c"nvmlDeviceGetUtilizationRates"),
-            power: function!(c"nvmlDeviceGetPowerUsage"),
-            power_limit: function!(c"nvmlDeviceGetEnforcedPowerLimit"),
-            clock: function!(c"nvmlDeviceGetClockInfo"),
-            memory: function!(c"nvmlDeviceGetMemoryInfo"),
-        })
-    }
+library! {
+    init = c"nvmlInit_v2": unsafe extern "C" fn() -> Status;
+    shutdown = c"nvmlShutdown": unsafe extern "C" fn() -> Status;
+    handle = c"nvmlDeviceGetHandleByPciBusId_v2": unsafe extern "C" fn(*const c_char, *mut Handle) -> Status;
+    temperature = c"nvmlDeviceGetTemperature": unsafe extern "C" fn(Handle, c_uint, *mut c_uint) -> Status;
+    utilization = c"nvmlDeviceGetUtilizationRates": unsafe extern "C" fn(Handle, *mut Utilization) -> Status;
+    power = c"nvmlDeviceGetPowerUsage": unsafe extern "C" fn(Handle, *mut c_uint) -> Status;
+    power_limit = c"nvmlDeviceGetEnforcedPowerLimit": unsafe extern "C" fn(Handle, *mut c_uint) -> Status;
+    clock = c"nvmlDeviceGetClockInfo": unsafe extern "C" fn(Handle, c_uint, *mut c_uint) -> Status;
+    memory = c"nvmlDeviceGetMemoryInfo": unsafe extern "C" fn(Handle, *mut Memory) -> Status;
 }
 
 /// An open session with one GPU. While it exists, the GPU cannot power off.

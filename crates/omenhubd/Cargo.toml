@@ -1,0 +1,18 @@
+[package]
+name = "omenhubd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The omenhub service, which owns every change to the hardware, and its command-line client"
+default-run = "omenhubd"
+
+[dependencies]
+omen-core = { workspace = true }
+omen-hw = { workspace = true }
+
+[dev-dependencies]
+omen-hw = { workspace = true, features = ["fixture"] }
+
+[lints]
+workspace = true

@@ -88,15 +88,23 @@ impl Controls {
     }
 
     /// The in-tree driver can drive the fans too, and once told to it repeats itself for ever.
-    /// This switches that off and says whether it was on. Its automatic mode asks for level 0,
-    /// so speeds must follow at once.
+    /// This is its switch, if it is on now.
+    fn hp_wmi_drives(&self) -> Option<PathBuf> {
+        let enable = self.root.hwmon("hp")?.join("pwm1_enable");
+        text(&enable).is_some_and(|mode| mode != "2").then_some(enable)
+    }
+
+    /// Whether somebody other than the firmware decides about the fans, perhaps a service that
+    /// is gone now.
+    pub fn fans_taken(&self) -> bool {
+        text(&self.module("fan_control")).is_some_and(|state| !state.starts_with("firmware"))
+            || self.hp_wmi_drives().is_some()
+    }
+
+    /// Stops the in-tree driver from driving the fans and says whether it did. Its automatic mode
+    /// asks for level 0, so speeds must follow at once.
     pub fn quiet_hp_wmi(&self) -> Result<bool, String> {
-        let Some(hp) = self.root.hwmon("hp") else { return Ok(false) };
-        let enable = hp.join("pwm1_enable");
-        if text(&enable).is_none_or(|mode| mode == "2") {
-            return Ok(false);
-        }
-        self.root.write(&enable, "2").map(|()| true)
+        self.hp_wmi_drives().map_or(Ok(false), |enable| self.root.write(&enable, "2").map(|()| true))
     }
 
     pub fn zone_colors(&self) -> Option<[Rgb; 4]> {
@@ -124,6 +132,16 @@ impl Controls {
         self.write_module("cpu_power_limit", watts.unwrap_or(0))
     }
 
+    /// The limit that was asked for last. The firmware does not tell its own.
+    pub fn cpu_limit(&self) -> Option<u8> {
+        number(&self.module("cpu_power_limit")).filter(|&watts| watts > 0)
+    }
+
+    /// The GPU's cTGP and Dynamic Boost switches.
+    pub fn gpu_boost(&self) -> Option<(bool, bool)> {
+        pair(&text(&self.module("gpu_power"))?).map(|[ctgp, ppab]| (ctgp > 0, ppab > 0))
+    }
+
     pub fn set_gpu_boost(&self, ctgp: bool, ppab: bool) -> Result<(), String> {
         self.write_module("gpu_power", format_args!("{} {}", u8::from(ctgp), u8::from(ppab)))
     }
@@ -147,8 +165,22 @@ impl Controls {
         pair(&text(&self.module("temperatures"))?)
     }
 
-    /// Which GPU the panel is wired to. The same kind of interrupt as [`Controls::charging_held`].
-    pub fn mux(&self) -> Option<Mux> {
+    /// Which GPU drives the built-in panel now, seen from whose connector it hangs on.
+    pub fn mux_now(&self) -> Option<Mux> {
+        self.root.list("/sys/class/drm").into_iter().find_map(|connector| {
+            let name = connector.file_name()?.to_str()?;
+            let (card, port) = name.split_once('-')?;
+            if !port.starts_with("eDP") || text(&connector.join("status")).as_deref() != Some("connected") {
+                return None;
+            }
+            let vendor = text(&self.root.path(&format!("/sys/class/drm/{card}/device/vendor")))?;
+            Some(if vendor == "0x10de" { Mux::Discrete } else { Mux::Hybrid })
+        })
+    }
+
+    /// Which GPU will drive it after the next start. The same kind of interrupt as
+    /// [`Controls::charging_held`].
+    pub fn mux_next(&self) -> Option<Mux> {
         match text(&self.root.path(MUX))?.as_str() {
             "0" => Some(Mux::Hybrid),
             "1" => Some(Mux::Discrete),
@@ -156,14 +188,12 @@ impl Controls {
         }
     }
 
-    /// Asks for another wiring from the next start on. The firmware answers "accepted, pending"
-    /// with a code the driver takes for an error, so what counts is what it reads afterwards.
+    /// Asks for another wiring from the next start on.
     pub fn set_mux(&self, mux: Mux) -> Result<(), String> {
         let written = self.write(MUX, if mux == Mux::Hybrid { "0" } else { "1" });
-        match written {
-            Err(e) if !e.contains("os error 22") => Err(e),
-            _ => Ok(()),
-        }
+        // The firmware says "accepted, pending a restart" with a code the driver takes for an
+        // error, so what counts is what it answers afterwards.
+        if self.mux_next() == Some(mux) { Ok(()) } else { written.and(Err("the firmware did not accept it".into())) }
     }
 
     fn module(&self, attribute: &str) -> PathBuf {
@@ -210,7 +240,8 @@ mod tests {
         assert_eq!(c.backlight(), Some(100));
         assert_eq!(c.chassis_temps(), Some([34, 39]));
         assert_eq!(c.charging_held(), Some(false));
-        assert_eq!(c.mux(), Some(Mux::Hybrid));
+        assert_eq!((c.cpu_limit(), c.gpu_boost()), (None, Some((false, true))));
+        assert_eq!((c.mux_now(), c.mux_next()), (Some(Mux::Hybrid), Some(Mux::Hybrid)));
     }
 
     #[test]
@@ -260,13 +291,27 @@ mod tests {
     }
 
     #[test]
+    fn the_wiring_now_is_seen_on_the_connectors() {
+        let f = Fixture::new();
+        let c = Controls::new(f.root());
+        c.set_mux(Mux::Discrete).expect("mux");
+        assert_eq!((c.mux_now(), c.mux_next()), (Some(Mux::Hybrid), Some(Mux::Discrete)));
+        f.set("/sys/class/drm/card2-eDP-1/status", "disconnected");
+        f.set("/sys/class/drm/card1-eDP-2/status", "connected");
+        assert_eq!(c.mux_now(), Some(Mux::Discrete));
+    }
+
+    #[test]
     fn hp_wmis_own_fan_control_is_switched_off_once() {
         let f = Fixture::new();
         let c = Controls::new(f.root());
         assert_eq!(c.quiet_hp_wmi(), Ok(false), "automatic already, nothing to do");
+        assert!(!c.fans_taken());
         f.set("/sys/class/hwmon/hwmon6/pwm1_enable", "1");
+        assert!(c.fans_taken());
         assert_eq!(c.quiet_hp_wmi(), Ok(true));
         assert_eq!(c.quiet_hp_wmi(), Ok(false));
+        assert!(!c.fans_taken());
         assert_eq!(f.writes(), ["pwm1_enable=2"]);
     }
 

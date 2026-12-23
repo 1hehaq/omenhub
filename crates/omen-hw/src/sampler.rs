@@ -99,7 +99,7 @@ impl Sampler {
     pub fn sample(&mut self, now: Instant) -> Sample {
         let elapsed = self.last.replace(now).map(|last| now.saturating_duration_since(last));
         let (cpu_load, cores) = self.cpu.sample(&self.root).map_or((None, Vec::new()), |(all, c)| (Some(all), c));
-        let (battery, on_ac) = battery::sample(&self.root);
+        let (battery, on_ac) = battery::power(&self.root);
         let (igpu, package_watts) = self.igpu();
         if self.slow_at.is_none_or(|at| now.saturating_duration_since(at) >= SLOW) {
             self.slow = temperatures(&self.root);

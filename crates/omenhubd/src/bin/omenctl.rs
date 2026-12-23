@@ -1,0 +1,386 @@
+//! omenctl, omenhub on the command line.
+
+use std::env::args;
+use std::fmt::Write as _;
+use std::io::{self, BufReader, ErrorKind};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use omen_core::wire::{Report, Request, SOCKET};
+use omen_core::{Effect, FanMode, FanState, Gpu, Lighting, Mux, Profile, Rgb, Settings, Status};
+use omen_hw::{Machine, Root, Sample, Sampler};
+
+const HELP: &str = "\
+omenctl - omenhub on the command line
+
+Usage: omenctl [COMMAND]
+
+  status                       what the laptop is doing (the default)
+  json                         the same for status bars and scripts
+  profile <eco|balanced|performance>
+  fan auto|curve|max           who drives the fans in the current profile
+  fan <RPM> [RPM]              fixed speeds, 2000 to 6200: both fans, or CPU fan and GPU fan
+  cpu <WATTS>|default          CPU package limit in the current profile, 30 to 60
+  gpu profile|base|dynamic|max extra GPU power in the current profile
+  light <EFFECT> [COLOUR...]   static, breathing, cycle, wave or temperature; one RRGGBB for the
+                               whole keyboard, or four: left, WASD, centre, right
+  light brightness <0-100>
+  light speed <1-10>
+  light release                leave the keyboard to the firmware again
+  charge <50-95>|off           stop charging at this level
+  graphics hybrid|discrete     which GPU drives the built-in display after the next start
+
+Options:
+  -V, --version
+  -h, --help";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match run(&words) {
+        Ok(text) => {
+            println!("{}", text.trim_end());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("omenctl: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(words: &[&str]) -> Result<String, String> {
+    match words {
+        ["-h" | "--help" | "help"] => Ok(HELP.into()),
+        ["-V" | "--version"] => Ok(format!("omenctl {}", env!("CARGO_PKG_VERSION"))),
+        [] | ["status"] => {
+            let sample = sample();
+            Ok(describe(&Machine::read(&Root::default()), &sample, Service::connect()?.state().as_ref().ok()))
+        }
+        ["json"] => {
+            let sample = sample();
+            let state = Service::connect().and_then(|mut s| s.state());
+            Ok(json(&sample, state.as_ref().ok()))
+        }
+        ["profile", profile] => Service::connect()?.ask(&Request::Profile(profile.parse()?)),
+        ["graphics", mux] => {
+            let mux: Mux = mux.parse()?;
+            Service::connect()?.ask(&Request::Mux(mux))?;
+            Ok("This takes effect at the next start.".into())
+        }
+        _ => {
+            let mut service = Service::connect()?;
+            let (settings, status) = service.state()?;
+            let changed = change(settings, status.profile, words)?;
+            service.ask(&Request::Apply(changed))
+        }
+    }
+}
+
+/// The settings after one command.
+fn change(mut settings: Settings, profile: Option<Profile>, words: &[&str]) -> Result<Settings, String> {
+    let tuning = |s: &mut Settings, change: &dyn Fn(&mut omen_core::Tuning)| {
+        let profile = profile.ok_or("this laptop has no performance profiles")?;
+        change(s.tuning_mut(profile));
+        Ok::<(), String>(())
+    };
+    let light = |s: &mut Settings, change: &dyn Fn(&mut Lighting)| {
+        change(s.lighting.get_or_insert_default());
+    };
+    match words {
+        ["fan", mode] if mode.parse::<FanMode>().is_ok_and(|m| m != FanMode::Manual) => {
+            let mode = mode.parse()?;
+            tuning(&mut settings, &|t| t.fan_mode = mode)?;
+        }
+        ["fan", cpu] => tuning(&mut settings, &manual(cpu, cpu)?)?,
+        ["fan", cpu, gpu] => tuning(&mut settings, &manual(cpu, gpu)?)?,
+        ["cpu", "default"] => tuning(&mut settings, &|t| t.cpu_limit = None)?,
+        ["cpu", watts] => {
+            let watts = number(watts.trim_end_matches(['w', 'W']))?;
+            tuning(&mut settings, &|t| t.cpu_limit = Some(watts))?;
+        }
+        ["gpu", boost] => {
+            let boost = boost.parse()?;
+            tuning(&mut settings, &|t| t.gpu_boost = boost)?;
+        }
+        ["light", "release"] => settings.lighting = None,
+        ["light", "brightness", percent] => {
+            let percent = number(percent.trim_end_matches('%'))?;
+            light(&mut settings, &|l| l.brightness = percent);
+        }
+        ["light", "speed", speed] => {
+            let speed = number(speed)?;
+            light(&mut settings, &|l| l.speed = speed);
+        }
+        ["light", effect, colors @ ..] => {
+            let effect: Effect = effect.parse()?;
+            let colors: Vec<Rgb> = colors.iter().map(|c| c.parse()).collect::<Result<_, _>>()?;
+            // The keyboard as one sees it, from left to right; the firmware starts at the right.
+            let colors = match colors[..] {
+                [] => None,
+                [all] => Some([all; 4]),
+                [left, wasd, centre, right] => Some([right, centre, left, wasd]),
+                _ => return Err("give one colour, or four: left, WASD, centre, right".into()),
+            };
+            light(&mut settings, &|l| {
+                l.effect = effect;
+                l.colors = colors.unwrap_or(l.colors);
+            });
+        }
+        ["charge", "off"] => settings.battery.limit = None,
+        ["charge", percent] => settings.battery.limit = Some(number(percent.trim_end_matches('%'))?),
+        _ => return Err(format!("\"{}\" is not a command; try --help", words.join(" "))),
+    }
+    // The same check the service makes, for the same message without a round trip.
+    Settings::parse(&settings.to_text())
+}
+
+fn manual(cpu: &str, gpu: &str) -> Result<impl Fn(&mut omen_core::Tuning) + use<>, String> {
+    let speeds = [number(cpu)?, number(gpu)?];
+    Ok(move |t: &mut omen_core::Tuning| {
+        t.fan_mode = FanMode::Manual;
+        t.manual = speeds;
+    })
+}
+
+fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
+    word.parse().map_err(|_| format!("\"{word}\" is not a number that fits here"))
+}
+
+/// A connection to omenhubd.
+struct Service {
+    reader: BufReader<UnixStream>,
+    stream: UnixStream,
+}
+
+impl Service {
+    fn connect() -> Result<Service, String> {
+        let path = std::env::var_os("OMENHUB_SOCKET").map_or_else(|| PathBuf::from(SOCKET), PathBuf::from);
+        let stream = UnixStream::connect(&path).map_err(|e| match e.kind() {
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
+                "omenhubd is not running; start it with: sudo systemctl enable --now omenhubd".to_owned()
+            }
+            ErrorKind::PermissionDenied => "only administrators (group wheel) may use omenhubd".to_owned(),
+            _ => format!("{}: {e}", path.display()),
+        })?;
+        let ready = || -> io::Result<Service> {
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            Ok(Service { reader: BufReader::new(stream.try_clone()?), stream })
+        };
+        ready().map_err(|e| e.to_string())
+    }
+
+    fn hear(&mut self) -> Result<Report, String> {
+        match Report::read(&mut self.reader) {
+            Ok(Some(report)) => Ok(report),
+            Ok(None) => Err("omenhubd closed the connection".into()),
+            Err(e) => Err(format!("omenhubd: {e}")),
+        }
+    }
+
+    fn ask(&mut self, request: &Request) -> Result<String, String> {
+        request.write(&mut self.stream).map_err(|e| e.to_string())?;
+        loop {
+            if let Report::Done(result) = self.hear()? {
+                return result.map(|()| String::new());
+            }
+        }
+    }
+
+    /// The settings and a status with everything in it, which takes up to a second.
+    fn state(&mut self) -> Result<(Settings, Status), String> {
+        Request::Watch.write(&mut self.stream).map_err(|e| e.to_string())?;
+        let mut settings = None;
+        let give_up = Instant::now() + Duration::from_secs(2);
+        loop {
+            match self.hear()? {
+                Report::Done(result) => result?,
+                Report::Settings(s) => settings = Some(s),
+                Report::Status(status) => {
+                    let complete = status.fan_rpm.is_some() || Instant::now() > give_up;
+                    if let (Some(settings), true) = (&settings, complete) {
+                        return Ok((settings.clone(), status));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Loads are differences, so this looks twice.
+fn sample() -> Sample {
+    let mut sampler = Sampler::new(Root::default());
+    sampler.sample(Instant::now());
+    std::thread::sleep(Duration::from_millis(250));
+    sampler.sample(Instant::now())
+}
+
+fn describe(machine: &Machine, sample: &Sample, state: Option<&(Settings, Status)>) -> String {
+    let mut out = String::new();
+    let mut line = |name: &str, value: String| {
+        let _ = writeln!(out, "{name:<12}{value}");
+    };
+    let join = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+
+    line("Laptop", format!("{} (board {}, BIOS {})", machine.product, machine.board, machine.bios));
+    line(
+        "CPU",
+        join(vec![
+            sample.cpu_temp.map(|t| format!("{t:.0} °C")),
+            sample.cpu_load.map(|l| format!("{l:.0} % load")),
+            sample.package_watts.map(|w| format!("{w:.0} W")),
+        ]),
+    );
+    let Some((settings, status)) = state else { return out };
+    line(
+        "GPU",
+        match &status.gpu {
+            Gpu::Absent => "not there".into(),
+            Gpu::Asleep => "asleep".into(),
+            Gpu::Idle => "awake, idle".into(),
+            Gpu::Awake(g) => join(vec![
+                g.temp.map(|t| format!("{t} °C")),
+                g.load.map(|l| format!("{l} % load")),
+                g.watts.map(|w| format!("{w:.0} W")),
+            ]),
+        },
+    );
+    if let Some(profile) = status.profile {
+        line("Profile", profile.to_string());
+        let tuning = settings.tuning(profile);
+        let limit = tuning.cpu_limit.map_or("firmware default".into(), |w| format!("{w} W"));
+        line("CPU limit", limit);
+        line("GPU boost", tuning.gpu_boost.to_string());
+    }
+    let why = match status.fan_state {
+        None => "not controllable",
+        Some(FanState::Firmware) => "driven by the firmware",
+        Some(FanState::Curve) => "following the curve",
+        Some(FanState::Manual) => "at a fixed speed",
+        Some(FanState::Max) => "at full speed",
+        Some(FanState::HeatFloor) => "raised because the CPU is hot",
+        Some(FanState::Guard) => "at full speed because the CPU is too hot",
+        Some(FanState::Fallback) => "in a safe mode after a failure",
+    };
+    let speeds = status.fan_rpm.map_or(String::new(), |[cpu, gpu]| format!("CPU {cpu} rpm, GPU {gpu} rpm, "));
+    line("Fans", format!("{speeds}{why}"));
+    if let Some(light) = settings.lighting.filter(|_| status.caps.lighting) {
+        line("Keyboard", format!("{}, brightness {} %", light.effect, light.brightness));
+    }
+    if let Some(battery) = &sample.battery {
+        let limit = settings.battery.limit.map(|l| format!("stops at {l} %"));
+        line("Battery", join(vec![Some(format!("{} %", battery.percent)), limit]));
+    }
+    if let Some(mux) = status.mux_next {
+        let later = if status.mux != status.mux_next { " after the next start" } else { "" };
+        line("Graphics", format!("{mux}{later}"));
+    }
+    if let Some(alert) = &status.alert {
+        line("Warning", alert.clone());
+    }
+    if !status.module {
+        line("Note", "the omenhub kernel module is not loaded, so most controls are missing".into());
+    }
+    out
+}
+
+/// One flat JSON object. Values that are not known are left out.
+fn json(sample: &Sample, state: Option<&(Settings, Status)>) -> String {
+    let mut fields: Vec<(&str, String)> = Vec::new();
+    let mut put = |name, value: Option<String>| fields.extend(value.map(|v| (name, v)));
+    let text = |s: &str| {
+        let mut quoted = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' | '\\' => quoted.extend(['\\', c]),
+                c if c.is_control() => {
+                    let _ = write!(quoted, "\\u{:04x}", c as u32);
+                }
+                c => quoted.push(c),
+            }
+        }
+        quoted + "\""
+    };
+    let one = |v: f32| format!("{v:.1}");
+    put("cpu_temp", sample.cpu_temp.map(one));
+    put("cpu_load", sample.cpu_load.map(one));
+    put("cpu_watts", sample.package_watts.map(one));
+    if let Some(battery) = &sample.battery {
+        put("battery", Some(battery.percent.to_string()));
+    }
+    if let Some((settings, status)) = state {
+        put("profile", status.profile.map(|p| text(p.id())));
+        put("fan_mode", status.profile.map(|p| text(settings.tuning(p).fan_mode.id())));
+        put("fan_state", status.fan_state.map(|s| text(s.id())));
+        put("fan_cpu", status.fan_rpm.map(|r| r[0].to_string()));
+        put("fan_gpu", status.fan_rpm.map(|r| r[1].to_string()));
+        let gpu = match status.gpu {
+            Gpu::Absent => "absent",
+            Gpu::Asleep => "asleep",
+            Gpu::Idle => "idle",
+            Gpu::Awake(g) => {
+                put("gpu_temp", g.temp.map(|t| t.to_string()));
+                put("gpu_load", g.load.map(|l| l.to_string()));
+                put("gpu_watts", g.watts.map(one));
+                "awake"
+            }
+        };
+        put("gpu", Some(text(gpu)));
+        put("alert", status.alert.as_deref().map(text));
+    }
+    let fields: Vec<String> = fields.into_iter().map(|(name, value)| format!("\"{name}\": {value}")).collect();
+    format!("{{{}}}", fields.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use omen_core::{GpuBoost, Zone};
+
+    use super::*;
+
+    fn after(command: &str) -> Result<Settings, String> {
+        let words: Vec<&str> = command.split(' ').collect();
+        change(Settings::default(), Some(Profile::Balanced), &words)
+    }
+
+    #[test]
+    fn commands_change_what_they_say() {
+        let tuning = |command| after(command).expect(command).tuning(Profile::Balanced).clone();
+        assert_eq!(tuning("fan max").fan_mode, FanMode::Max);
+        assert_eq!((tuning("fan 3000").fan_mode, tuning("fan 3000").manual), (FanMode::Manual, [3000, 3000]));
+        assert_eq!(tuning("fan 3000 4000").manual, [3000, 4000]);
+        assert_eq!(tuning("cpu 55W").cpu_limit, Some(55));
+        assert_eq!(tuning("gpu max").gpu_boost, GpuBoost::Max);
+        assert_eq!(after("charge 80%").expect("valid").battery.limit, Some(80));
+        assert_eq!(after("charge off").expect("valid").battery.limit, None);
+
+        let light = after("light static FF0000 00FF00 0000FF FFFFFF").expect("valid").lighting.expect("light");
+        assert_eq!(light.colors[Zone::Left as usize], Rgb::new(255, 0, 0));
+        assert_eq!(light.colors[Zone::Wasd as usize], Rgb::new(0, 255, 0));
+        assert_eq!(light.colors[Zone::Right as usize], Rgb::WHITE);
+        let light = after("light brightness 40").expect("valid").lighting.expect("light");
+        assert_eq!((light.brightness, light.effect), (40, Effect::Static));
+    }
+
+    #[test]
+    fn unsafe_and_senseless_commands_are_refused() {
+        for command in [
+            "fan 0", "fan 1999", "fan 3000 9000", "fan off", "fan manual", "cpu 90", "cpu 256", "charge 20",
+            "light rainbow", "light static FF0000 00FF00", "light static red", "light brightness 101", "dance",
+        ] {
+            assert!(after(command).is_err(), "{command} was accepted");
+        }
+    }
+
+    #[test]
+    fn json_is_json() {
+        let status = Status { alert: Some("a \"quoted\" \\ thing\t".into()), ..Status::default() };
+        let sample = Sample { cpu_temp: Some(50.0), ..Sample::default() };
+        assert_eq!(
+            json(&sample, Some(&(Settings::default(), status))),
+            r#"{"cpu_temp": 50.0, "gpu": "absent", "alert": "a \"quoted\" \\ thing\u0009"}"#
+        );
+    }
+}

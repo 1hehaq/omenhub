@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use omen_core::{Gpu, GpuSample};
 
-use crate::nvml::Session;
+use crate::gpu_helper::Helper;
 use crate::sys::{Root, text};
 
 /// How many samples in a row an awake GPU may sit idle before it is given the chance to sleep.
@@ -13,15 +13,20 @@ const IDLE_SAMPLES: u8 = 5;
 /// How long it gets. The driver powers it off a few seconds after the last user is gone.
 const LEFT_ALONE: Duration = Duration::from_secs(20);
 
-/// What a session with the GPU can be asked. The tests have their own.
-trait Reader: fmt::Debug + Send {
-    fn sample(&self) -> Option<GpuSample>;
+/// How long a silent helper is believed to be merely slow.
+const SILENCE: Duration = Duration::from_secs(4);
+
+/// Something that reads the GPU for as long as it exists. The tests have their own.
+pub(crate) trait Reader: fmt::Debug + Send {
+    fn latest(&mut self) -> Answer;
 }
 
-impl Reader for Session {
-    fn sample(&self) -> Option<GpuSample> {
-        Session::sample(self)
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Answer {
+    New(GpuSample),
+    NothingNew,
+    /// There is no library, or the driver is being replaced.
+    Gone,
 }
 
 type Open = fn(&str) -> Option<Box<dyn Reader>>;
@@ -30,25 +35,28 @@ type Open = fn(&str) -> Option<Box<dyn Reader>>;
 ///
 /// Asking it anything through NVML powers it on and keeps it on, at 10 W or so. So it is only
 /// asked while the kernel says something else already woke it, and when it then does nothing for
-/// a few seconds the session is closed to see whether it falls asleep.
+/// a few seconds the reader is ended to see whether it falls asleep.
 #[derive(Debug)]
 pub struct GpuWatch {
     root: Root,
     device: Option<PathBuf>,
     open: Open,
-    session: Option<Box<dyn Reader>>,
+    reader: Option<Box<dyn Reader>>,
+    /// The last sample, and when the reader last said something.
+    last: GpuSample,
+    heard: Option<Instant>,
     idle: u8,
     leave_until: Option<Instant>,
 }
 
 impl GpuWatch {
     pub fn new(root: Root) -> GpuWatch {
-        GpuWatch::with(root, |address| Session::open(address).map(|s| Box::new(s) as Box<dyn Reader>))
+        GpuWatch::with(root, |address| Helper::start(address).map(|h| Box::new(h) as Box<dyn Reader>))
     }
 
     fn with(root: Root, open: Open) -> GpuWatch {
         let device = root.display_device("0x10de");
-        GpuWatch { root, device, open, session: None, idle: 0, leave_until: None }
+        GpuWatch { root, device, open, reader: None, last: GpuSample::default(), heard: None, idle: 0, leave_until: None }
     }
 
     pub fn poll(&mut self, now: Instant) -> Gpu {
@@ -69,20 +77,27 @@ impl GpuWatch {
         }
         self.leave_until = None;
 
-        if self.session.is_none() {
+        if self.reader.is_none() {
             let address = device.file_name().unwrap_or_default().to_string_lossy();
-            self.session = (self.open)(&address);
+            self.reader = (self.open)(&address);
+            self.last = GpuSample::default();
+            self.heard = Some(now);
         }
-        match self.session.as_ref().and_then(|s| s.sample()) {
-            Some(sample) => {
+        match self.reader.as_mut().map_or(Answer::Gone, |r| r.latest()) {
+            Answer::New(sample) => {
+                self.last = sample;
+                self.heard = Some(now);
                 self.idle = if sample.load == Some(0) { self.idle + 1 } else { 0 };
                 if self.idle >= IDLE_SAMPLES {
                     self.leave(now);
                 }
                 Gpu::Awake(sample)
             }
-            // No library, or the driver is being replaced. Do not try every second.
-            None => {
+            Answer::NothingNew if self.heard.is_some_and(|at| now.saturating_duration_since(at) < SILENCE) => {
+                Gpu::Awake(self.last)
+            }
+            // Do not try again every second.
+            Answer::NothingNew | Answer::Gone => {
                 self.leave(now);
                 Gpu::Awake(GpuSample::default())
             }
@@ -91,14 +106,13 @@ impl GpuWatch {
 
     /// Lets go of the GPU, so that nothing here keeps it on.
     pub fn rest(&mut self) {
-        self.session = None;
+        self.reader = None;
         self.idle = 0;
         self.leave_until = None;
     }
 
     fn leave(&mut self, now: Instant) {
-        self.session = None;
-        self.idle = 0;
+        self.rest();
         self.leave_until = Some(now + LEFT_ALONE);
     }
 }
@@ -122,8 +136,8 @@ mod tests {
     struct Fake;
 
     impl Reader for Fake {
-        fn sample(&self) -> Option<GpuSample> {
-            Some(GpuSample { temp: Some(50), load: Some(LOAD.get()), ..GpuSample::default() })
+        fn latest(&mut self) -> Answer {
+            Answer::New(GpuSample { temp: Some(50), load: Some(LOAD.get()), ..GpuSample::default() })
         }
     }
 
@@ -159,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_gpu_is_sampled_every_time_through_one_session() {
+    fn a_busy_gpu_is_sampled_every_time_by_one_reader() {
         let f = Fixture::new();
         f.set(STATUS, "active");
         LOAD.set(60);
@@ -176,7 +190,7 @@ mod tests {
         let mut watch = GpuWatch::with(f.root(), fake);
         let start = Instant::now();
         let after = run(&mut watch, start, u64::from(IDLE_SAMPLES));
-        assert_eq!((OPENED.get(), OPEN_NOW.get()), (1, 0), "the session holds the GPU awake");
+        assert_eq!((OPENED.get(), OPEN_NOW.get()), (1, 0), "the reader holds the GPU awake");
 
         // Someone else keeps it on, and nothing is asked.
         assert_eq!(watch.poll(after), Gpu::Idle);
@@ -190,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn falling_asleep_closes_the_session() {
+    fn falling_asleep_ends_the_reader() {
         let f = Fixture::new();
         f.set(STATUS, "active");
         LOAD.set(10);
@@ -214,6 +228,29 @@ mod tests {
         assert_eq!(watch.poll(start), Gpu::Awake(GpuSample::default()));
         run(&mut watch, start, 60);
         assert_eq!(TRIES.get(), 3);
+    }
+
+    #[test]
+    fn a_reader_that_falls_silent_is_ended_and_its_last_words_are_not_repeated_for_ever() {
+        #[derive(Debug)]
+        struct Hangs(bool);
+        impl Reader for Hangs {
+            fn latest(&mut self) -> Answer {
+                let first = !std::mem::replace(&mut self.0, true);
+                let sample = GpuSample { temp: Some(70), ..GpuSample::default() };
+                if first { Answer::New(sample) } else { Answer::NothingNew }
+            }
+        }
+        let f = Fixture::new();
+        f.set(STATUS, "active");
+        let mut watch = GpuWatch::with(f.root(), |_| Some(Box::new(Hangs(false))));
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(matches!(watch.poll(at(0)), Gpu::Awake(s) if s.temp == Some(70)));
+        assert!(matches!(watch.poll(at(2)), Gpu::Awake(s) if s.temp == Some(70)), "merely slow");
+        assert_eq!(watch.poll(at(5)), Gpu::Awake(GpuSample::default()));
+        assert!(watch.reader.is_none());
+        assert_eq!(watch.poll(at(6)), Gpu::Idle);
     }
 
     #[test]

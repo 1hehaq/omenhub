@@ -7,12 +7,13 @@
 //! | client | `apply` | settings document | validate, store and apply it |
 //! | client | `profile` | profile id | switch performance profile |
 //! | client | `mux` | mux id | switch graphics at the next start |
-//! | client | `suspend`, `resume` | – | the machine is about to sleep, or woke up |
 //! | service | `ok` | – | the last request was done |
 //! | service | `error` | message | it was not |
 //! | service | `settings`, `status` | document | the current state |
 
 use std::io::{self, BufRead, Read, Write};
+
+use crate::{Mux, Profile, Settings, Status};
 
 pub const SOCKET: &str = "/run/omenhub/omenhub.sock";
 
@@ -21,6 +22,74 @@ pub const SOCKET: &str = "/run/omenhub/omenhub.sock";
 pub const MAX_BODY: usize = 64 * 1024;
 
 const MAX_HEADER: u64 = 64;
+
+/// What a client asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    Watch,
+    Apply(Settings),
+    Profile(Profile),
+    Mux(Mux),
+}
+
+/// What the service says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Report {
+    /// The last request was done, or why not.
+    Done(Result<(), String>),
+    Settings(Settings),
+    Status(Status),
+}
+
+impl Request {
+    pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
+        match self {
+            Request::Watch => write_frame(w, "watch", ""),
+            Request::Apply(settings) => write_frame(w, "apply", &settings.to_text()),
+            Request::Profile(profile) => write_frame(w, "profile", profile.id()),
+            Request::Mux(mux) => write_frame(w, "mux", mux.id()),
+        }
+    }
+
+    /// The next request, or `None` at the end. A request that arrived whole but makes no sense is
+    /// an inner error, and the one after it can still be read.
+    pub fn read(r: &mut impl BufRead) -> io::Result<Option<Result<Request, String>>> {
+        let Some((kind, body)) = read_frame(r)? else { return Ok(None) };
+        Ok(Some(match kind.as_str() {
+            "watch" => Ok(Request::Watch),
+            "apply" => Settings::parse(&body).map(Request::Apply),
+            "profile" => body.parse().map(Request::Profile),
+            "mux" => body.parse().map(Request::Mux),
+            _ => Err(format!("\"{kind}\" is not a request")),
+        }))
+    }
+}
+
+impl Report {
+    pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
+        match self {
+            Report::Done(Ok(())) => write_frame(w, "ok", ""),
+            Report::Done(Err(e)) => write_frame(w, "error", e),
+            Report::Settings(settings) => write_frame(w, "settings", &settings.to_text()),
+            Report::Status(status) => write_frame(w, "status", &status.to_text()),
+        }
+    }
+
+    /// The next report, or `None` at the end. Kinds a newer service may add are skipped.
+    pub fn read(r: &mut impl BufRead) -> io::Result<Option<Report>> {
+        let bad = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
+        while let Some((kind, body)) = read_frame(r)? {
+            return Ok(Some(match kind.as_str() {
+                "ok" => Report::Done(Ok(())),
+                "error" => Report::Done(Err(body)),
+                "settings" => Report::Settings(Settings::parse(&body).map_err(bad)?),
+                "status" => Report::Status(Status::parse(&body).map_err(bad)?),
+                _ => continue,
+            }));
+        }
+        Ok(None)
+    }
+}
 
 pub fn write_frame(w: &mut impl Write, kind: &str, body: &str) -> io::Result<()> {
     // One write, so a frame is never split between two system calls by us.
@@ -72,6 +141,56 @@ mod tests {
         assert_eq!(read_frame(&mut r).expect("one"), Some(("apply".into(), "a = 1\nb = °C\n".into())));
         assert_eq!(read_frame(&mut r).expect("two"), Some(("watch".into(), String::new())));
         assert_eq!(read_frame(&mut r).expect("end"), None);
+    }
+
+    #[test]
+    fn requests_and_reports_round_trip() {
+        let mut settings = Settings::default();
+        settings.battery.limit = Some(80);
+        let requests =
+            [Request::Watch, Request::Apply(settings.clone()), Request::Profile(Profile::Eco), Request::Mux(Mux::Discrete)];
+        let mut wire = Vec::new();
+        requests.iter().for_each(|r| r.write(&mut wire).expect("write"));
+        let mut r = wire.as_slice();
+        for request in requests {
+            assert_eq!(Request::read(&mut r).expect("read"), Some(Ok(request)));
+        }
+        assert_eq!(Request::read(&mut r).expect("end"), None);
+
+        let reports = [
+            Report::Done(Ok(())),
+            Report::Done(Err("no".into())),
+            Report::Settings(settings),
+            Report::Status(Status { board: "8BCD".into(), ..Status::default() }),
+        ];
+        let mut wire = Vec::new();
+        reports.iter().for_each(|r| r.write(&mut wire).expect("write"));
+        let mut r = wire.as_slice();
+        for report in reports {
+            assert_eq!(Report::read(&mut r).expect("read"), Some(report));
+        }
+    }
+
+    #[test]
+    fn a_senseless_request_does_not_cost_the_next_one() {
+        let mut wire = Vec::new();
+        write_frame(&mut wire, "explode", "").expect("write");
+        write_frame(&mut wire, "profile", "turbo").expect("write");
+        write_frame(&mut wire, "apply", "battery.limit = 3").expect("write");
+        Request::Watch.write(&mut wire).expect("write");
+        let mut r = wire.as_slice();
+        for _ in 0..3 {
+            assert!(matches!(Request::read(&mut r), Ok(Some(Err(_)))));
+        }
+        assert_eq!(Request::read(&mut r).expect("read"), Some(Ok(Request::Watch)));
+    }
+
+    #[test]
+    fn an_older_client_skips_what_it_does_not_know() {
+        let mut wire = Vec::new();
+        write_frame(&mut wire, "gossip", "hm").expect("write");
+        Report::Done(Ok(())).write(&mut wire).expect("write");
+        assert_eq!(Report::read(&mut wire.as_slice()).expect("read"), Some(Report::Done(Ok(()))));
     }
 
     #[test]

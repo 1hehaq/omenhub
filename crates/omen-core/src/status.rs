@@ -88,9 +88,12 @@ pub struct Status {
     pub fan_target: Option<[u16; 2]>,
     /// The speeds the fans report: CPU, GPU.
     pub fan_rpm: Option<[u16; 2]>,
+    /// °C of the keyboard deck and of the air inside.
+    pub chassis: Option<[u16; 2]>,
     pub gpu: Gpu,
+    /// The wiring now.
     pub mux: Option<Mux>,
-    /// A graphics switch that takes effect at the next start.
+    /// The wiring from the next start on.
     pub mux_next: Option<Mux>,
     /// Whether the firmware is holding the battery from charging.
     pub charge_held: Option<bool>,
@@ -111,6 +114,7 @@ impl Status {
         w.put_some("fan.state", self.fan_state);
         w.put_some("fan.target", self.fan_target.map(|t| format!("{} {}", t[0], t[1])));
         w.put_some("fan.rpm", self.fan_rpm.map(|t| format!("{} {}", t[0], t[1])));
+        w.put_some("chassis", self.chassis.map(|t| format!("{} {}", t[0], t[1])));
         match &self.gpu {
             Gpu::Absent => w.put("gpu", "absent"),
             Gpu::Asleep => w.put("gpu", "asleep"),
@@ -147,6 +151,7 @@ impl Status {
                 "fan.state" => s.fan_state = Some(value.parse()?),
                 "fan.target" => s.fan_target = Some(two(value)?),
                 "fan.rpm" => s.fan_rpm = Some(two(value)?),
+                "chassis" => s.chassis = Some(two(value)?),
                 "gpu" => match value {
                     "awake" => gpu_awake = true,
                     "asleep" => s.gpu = Gpu::Asleep,
@@ -232,6 +237,7 @@ mod tests {
             fan_state: Some(FanState::HeatFloor),
             fan_target: Some([4500, 3700]),
             fan_rpm: Some([4400, 3700]),
+            chassis: Some([34, 39]),
             gpu: Gpu::Awake(GpuSample { temp: Some(61), load: Some(97), watts: Some(78.2), ..GpuSample::default() }),
             mux: Some(Mux::Hybrid),
             mux_next: Some(Mux::Discrete),

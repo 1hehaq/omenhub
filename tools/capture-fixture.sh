@@ -43,6 +43,10 @@ for card in /sys/class/drm/card[0-9]; do
   copy "$card"/device/{vendor,device,gpu_busy_percent,mem_info_vram_used,mem_info_vram_total}
 done
 
+for connector in /sys/class/drm/card[0-9]-*; do
+  copy "$connector"/status
+done
+
 for dev in /sys/bus/pci/devices/*; do
   class=$(<"$dev"/class)
   [[ $class == 0x03* ]] || continue

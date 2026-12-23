@@ -64,6 +64,15 @@ impl Profile {
         }
     }
 
+    /// The GPU switches, cTGP and PPAB, that the `hp-wmi` driver sets along with this profile.
+    pub const fn gpu_levels(self) -> (bool, bool) {
+        match self {
+            Profile::Eco => (false, false),
+            Profile::Balanced => (false, true),
+            Profile::Performance => (true, true),
+        }
+    }
+
     pub fn from_platform(s: &str) -> Option<Profile> {
         Profile::ALL.iter().copied().find(|p| p.platform() == s)
     }

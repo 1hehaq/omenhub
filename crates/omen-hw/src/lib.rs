@@ -7,6 +7,7 @@ mod battery;
 mod controls;
 mod cpu;
 mod gpu;
+mod gpu_helper;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 mod machine;
@@ -15,10 +16,11 @@ mod rates;
 mod sampler;
 mod sys;
 
-pub use battery::{Battery, Charge};
+pub use battery::{Battery, Charge, power};
 pub use controls::{Controls, FanCommand};
 pub use cpu::Core;
 pub use gpu::GpuWatch;
+pub use gpu_helper::serve_gpu_helper;
 pub use machine::Machine;
 pub use rates::Rates;
 pub use sampler::{Igpu, Memory, Sample, Sampler, Temperatures};
