@@ -25,8 +25,9 @@ fn main() {
         return;
     }
     gpu::choose();
-    // Snapshots run beside an open window; a second window does not.
-    let snapshot = cfg!(feature = "pictures") && std::env::args().len() > 1;
+    // Snapshots run beside an open window; a second window does not. Rune takes none in an optimised
+    // build, and would open a window instead.
+    let snapshot = cfg!(all(feature = "pictures", debug_assertions)) && std::env::args().len() > 1;
     if snapshot || rune::single_instance(ID) {
         app::window().run();
     }
