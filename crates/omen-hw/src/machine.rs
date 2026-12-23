@@ -11,6 +11,8 @@ pub struct Machine {
     /// `YYYY-MM-DD`
     pub bios_date: String,
     pub cpu: String,
+    /// The GPU inside the processor.
+    pub igpu: Option<String>,
     /// The NVIDIA GPU's name, which its driver keeps without waking it.
     pub gpu: Option<String>,
     pub kernel: String,
@@ -28,13 +30,15 @@ impl Machine {
             let line = content.lines().find(|l| l.starts_with(key))?;
             Some(line.split_once(separator)?.1.trim().trim_matches('"').to_owned())
         };
+        let processor = field("/proc/cpuinfo", "model name", ':').unwrap_or_default();
         Machine {
             vendor: dmi("sys_vendor"),
             product: dmi("product_name"),
             board: dmi("board_name"),
             bios: dmi("bios_version"),
             bios_date: iso_date(&dmi("bios_date")),
-            cpu: field("/proc/cpuinfo", "model name", ':').map(|s| short_cpu(&s)).unwrap_or_default(),
+            cpu: short_cpu(&processor),
+            igpu: processor.split_once(" w/ ").map(|(_, gpu)| gpu.trim_end_matches(" Graphics").to_owned()),
             gpu: root
                 .list("/proc/driver/nvidia/gpus")
                 .first()

@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use omen_core::{FanMode, FanState, RPM_TOP, Tuning};
+use omen_core::{FanMode, FanState, HEAT_FLOOR, RPM_TOP, Tuning};
 
 /// Above this the fans never run slower than [`HOT_RPM`], whatever the curve or the user says.
-const HOT: f32 = 85.0;
-const HOT_RPM: u16 = 4500;
+const HOT: f32 = HEAT_FLOOR.0 as f32;
+const HOT_RPM: u16 = HEAT_FLOOR.1;
 
 /// This hot for this long forces full speed, until it has been cooler than [`HOT`] for a while.
 const DANGER: f32 = 95.0;

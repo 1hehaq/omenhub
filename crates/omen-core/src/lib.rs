@@ -32,3 +32,6 @@ pub const RPM_FLOOR: u16 = 2000;
 /// The fastest speed that can be set by hand. The driver takes its ceiling from the fan table in the
 /// BIOS, which is 6200 or 6300 rpm depending on the version; [`FanMode::Max`] has no ceiling.
 pub const RPM_TOP: u16 = 6200;
+
+/// From this many °C on, the service never runs the fans slower than this, whatever was asked.
+pub const HEAT_FLOOR: (u8, u16) = (85, 4500);

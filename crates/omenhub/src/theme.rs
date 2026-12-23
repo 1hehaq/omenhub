@@ -72,6 +72,9 @@ const fn style(size: f32, weight: f32, line: f32, tracking: f32) -> TextStyle {
 
 /// The heading of a page.
 pub const PAGE_TITLE: TextStyle = style(17.0, 600.0, 24.0, -0.12);
+pub const PAGE_ABOUT: TextStyle = style(13.0, 440.0, 20.0, -0.04);
+/// The heading of a group of cards.
+pub const SECTION: TextStyle = style(13.0, 530.0, 16.0, -0.04);
 /// The heading of a card.
 pub const CARD_TITLE: TextStyle = style(13.0, 530.0, 16.0, -0.04);
 /// The one number a card is about.

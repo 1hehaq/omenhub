@@ -24,10 +24,12 @@ const WRITE_TIMEOUT: Duration = Duration::from_millis(250);
 /// Why there is no service to talk to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Absence {
-    NotInstalled,
-    NotRunning,
+    /// It is not installed.
+    Missing,
+    /// It is installed but does not run.
+    Stopped,
     /// Its socket is for administrators.
-    NotAllowed,
+    Forbidden,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,11 +103,11 @@ impl Link {
                     if !tell(News::Connected) || !self.listen(stream, &tell) {
                         return;
                     }
-                    Absence::NotRunning
+                    Absence::Stopped
                 }
-                Err(e) if e.kind() == ErrorKind::PermissionDenied => Absence::NotAllowed,
-                Err(e) if e.kind() == ErrorKind::NotFound && !installed() => Absence::NotInstalled,
-                Err(_) => Absence::NotRunning,
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => Absence::Forbidden,
+                Err(e) if e.kind() == ErrorKind::NotFound && !installed() => Absence::Missing,
+                Err(_) => Absence::Stopped,
             };
             let shared = self.lock();
             // Hanging up on purpose is not a loss.
@@ -278,14 +280,14 @@ mod tests {
         drop(listener);
         std::fs::remove_file(&path).expect("remove");
         drop(server);
-        assert_eq!(hear(&rx), News::Lost(Absence::NotRunning));
+        assert_eq!(hear(&rx), News::Lost(Absence::Stopped));
     }
 
     #[test]
     fn a_missing_service_is_reported_once() {
         let (_, link, rx) = start("missing");
         link.run(true);
-        assert!(matches!(hear(&rx), News::Lost(Absence::NotInstalled | Absence::NotRunning)));
+        assert!(matches!(hear(&rx), News::Lost(Absence::Missing | Absence::Stopped)));
         link.send(&Request::Watch);
         assert!(rx.recv_timeout(RETRY + Duration::from_millis(300)).is_err());
     }

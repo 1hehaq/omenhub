@@ -10,7 +10,7 @@ description = "Control panel for HP OMEN 16 laptops on Linux"
 omen-core = { workspace = true }
 omen-hw = { workspace = true }
 rune = { workspace = true }
-rune-kit = { workspace = true }
+rune-kit = { workspace = true, features = ["extra-widgets"] }
 rune-theme-opencode = { workspace = true }
 
 [lints]

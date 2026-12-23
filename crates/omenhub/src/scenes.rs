@@ -1,0 +1,221 @@
+//! Named states for snapshots and tests: this laptop, as it was measured in a few situations.
+//! Only in debug builds; the released app shows nothing that was not read from the machine.
+
+use crate::app::App;
+
+pub type Scene = (&'static str, fn(&mut App));
+
+#[cfg(not(any(debug_assertions, test)))]
+pub const SCENES: &[Scene] = &[];
+
+#[cfg(any(debug_assertions, test))]
+pub use sample::SCENES;
+
+#[cfg(any(debug_assertions, test))]
+pub mod sample {
+    use omen_core::{Caps, Effect, FanMode, FanState, Gpu, GpuSample, Lighting, Mux, Profile, Rgb, Settings, Status, Tuning};
+    use omen_hw::{Battery, Charge, Core, Igpu, Machine, Maker, Memory, Output, Rates, Sample, Temperatures};
+
+    use super::{App, Scene};
+    use crate::app::{Page, Service};
+    use crate::hypr::{Mode, Monitor};
+    use crate::link::Absence;
+    use crate::now::Now;
+
+    pub const SCENES: &[Scene] = &[
+        ("overview", |s| playing(s)),
+        ("overview-idle", |s| idle(s)),
+        ("overview-alone", |s| {
+            idle(s);
+            s.service = Service::Absent(Absence::Missing);
+        }),
+        ("performance", |s| on(s, Page::Performance)),
+        ("cooling", |s| on(s, Page::Cooling)),
+        ("cooling-manual", by_hand),
+        ("lighting", |s| on(s, Page::Lighting)),
+        ("lighting-wave", moving),
+        ("lighting-off", |s| {
+            on(s, Page::Lighting);
+            s.settings.lighting = None;
+        }),
+        ("graphics", |s| on(s, Page::Graphics)),
+        ("graphics-asking", |s| {
+            on(s, Page::Graphics);
+            s.asking = Some(Mux::Discrete);
+        }),
+        ("graphics-discrete", |s| {
+            on(s, Page::Graphics);
+            (s.status.mux, s.status.mux_next) = (Some(Mux::Discrete), Some(Mux::Hybrid));
+            s.outputs.iter_mut().filter(|o| o.is_internal()).for_each(|o| o.gpu = Maker::Nvidia);
+        }),
+        ("display", |s| on(s, Page::Display)),
+        ("battery", |s| on(s, Page::Battery)),
+        ("settings", |s| on(s, Page::Settings)),
+    ];
+
+    fn on(s: &mut App, page: Page) {
+        playing(s);
+        s.page = page;
+    }
+
+    /// Smooth and repeatable, for want of an hour of measurements.
+    fn wave(t: f32, seed: f32) -> f32 {
+        ((t * 0.21 + seed).sin() * 0.5 + (t * 0.057 + seed * 2.0).sin() * 0.35 + (t * 0.83 + seed).sin() * 0.15) * 0.5 + 0.5
+    }
+
+    fn machine() -> Machine {
+        Machine {
+            vendor: "HP".into(),
+            product: "OMEN by HP Gaming Laptop 16-xd0xxx".into(),
+            board: "8BCD".into(),
+            bios: "F.25".into(),
+            bios_date: "2024-07-23".into(),
+            cpu: "Ryzen 7 7840HS".into(),
+            igpu: Some("Radeon 780M".into()),
+            gpu: Some("GeForce RTX 4050".into()),
+            kernel: "7.3.10-5-omarchy".into(),
+            os: "Omarchy".into(),
+        }
+    }
+
+    fn service(s: &mut App, profile: Profile, fan: FanState) {
+        s.staged = true;
+        s.machine = machine();
+        s.service = Service::Here;
+        s.status = Status {
+            version: env!("CARGO_PKG_VERSION").into(),
+            board: "8BCD".into(),
+            module: true,
+            caps: Caps { profile: true, fans: true, lighting: true, cpu_limit: true, gpu_boost: true, charge: true, mux: true },
+            profile: Some(profile),
+            fan_state: Some(fan),
+            mux: Some(Mux::Hybrid),
+            mux_next: Some(Mux::Hybrid),
+            charge_held: Some(false),
+            ..Status::default()
+        };
+        s.settings = Settings::default();
+        let colors = ["3060ff", "9030ff", "ff3090", "ff4020"].map(|c| c.parse().unwrap_or_default());
+        s.settings.lighting = Some(Lighting { colors, ..Lighting::default() });
+        s.settings.tuning_mut(Profile::Performance).fan_mode = FanMode::Curve;
+        s.settings.tuning_mut(Profile::Performance).cpu_limit = Some(55);
+        s.settings.battery.limit = Some(80);
+        s.theme = Some(Rgb::new(0xf3, 0x8d, 0x70));
+        s.pick_zone(None);
+        s.hooks = [Some(true), Some(false)];
+        let output = |name: &str| Output { name: name.into(), gpu: Maker::Amd };
+        s.outputs = vec![output("eDP-1"), output("DP-1")];
+        let mode = |rate| Mode { width: 1920, height: 1080, rate };
+        s.monitors = Some(vec![
+            Monitor {
+                name: "eDP-1".into(),
+                model: "LG Display 0x076D".into(),
+                mode: mode(165.0),
+                scale: 1.0,
+                vrr: true,
+                modes: vec![mode(165.0), mode(60.0)],
+                ..Monitor::default()
+            },
+            Monitor {
+                name: "DP-1".into(),
+                model: "MSI MP2412".into(),
+                mode: mode(85.0),
+                scale: 1.0,
+                modes: [100.0, 85.0, 75.0, 60.0, 50.0].map(mode).into(),
+                ..Monitor::default()
+            },
+        ]);
+    }
+
+    fn sample(t: f32, busy: f32) -> Sample {
+        let load = busy * (0.35 + 0.5 * wave(t, 0.3)) + 0.03;
+        Sample {
+            cpu_load: Some(load),
+            cores: (0..16)
+                .map(|i| Core {
+                    core: i / 2,
+                    load: (load * (0.55 + 0.9 * wave(t * 2.0, f32::from(i) * 1.7))).clamp(0.01, 1.0),
+                    mhz: Some((1100.0 + 3900.0 * (0.2 + load) * wave(t, f32::from(i / 2))) as u16),
+                })
+                .collect(),
+            cpu_temp: Some(44.0 + busy * (28.0 + 14.0 * wave(t * 0.6, 1.0))),
+            package_watts: Some(6.0 + busy * (26.0 + 20.0 * wave(t, 0.3))),
+            igpu: Some(Igpu { load: Some(0.08 + 0.1 * wave(t, 4.0)), mhz: Some(800), temp: Some(47.0) }),
+            memory: Some(Memory {
+                total: 15_995_000_000,
+                used: (7.1e9 + 1.2e9 * f64::from(wave(t * 0.3, 2.0))) as u64,
+                swap_total: 16_000_000_000,
+                swap_used: 0,
+            }),
+            disk: Some(Rates { input: f64::from(3.0e7 * wave(t, 5.0).powi(4)), output: f64::from(1.4e7 * wave(t, 6.0).powi(3)) }),
+            net: Some(Rates { input: f64::from(5.2e6 * wave(t, 7.0).powi(3)), output: f64::from(6.0e5 * wave(t, 8.0).powi(2)) }),
+            battery: Some(Battery {
+                percent: 78,
+                charge: Charge::Charging,
+                watts: Some(31.4 + 4.0 * wave(t * 0.4, 3.0)),
+                volts: Some(16.4),
+                energy: Some(49.4),
+                energy_full: Some(63.3),
+                energy_design: Some(83.0),
+                cycles: None,
+            }),
+            on_ac: Some(true),
+            temperatures: Temperatures { ssd: Some(43.0), wifi: Some(46.0), memory: vec![44.5, 45.0] },
+        }
+    }
+
+    /// Fills the last ten minutes, second by second, through the same door as real readings.
+    fn run(s: &mut App, now: impl Fn(f32) -> Now) {
+        for t in 0..600u32 {
+            let reading = now(t as f32);
+            let row = reading.row(f64::from(t));
+            s.now = reading;
+            s.history.borrow_mut().push(row);
+        }
+        s.refresh();
+        s.animate();
+    }
+
+    pub fn playing(s: &mut App) {
+        service(s, Profile::Performance, FanState::Curve);
+        run(s, |t| {
+            let (sample, gpu_temp) = (sample(t, 1.0), 60.0 + 13.0 * wave(t * 0.5, 2.2));
+            // As the service would run them, in the firmware's hundreds.
+            let tuning = Tuning::builtin(Profile::Performance);
+            let rpm = tuning.cpu_curve.rpm(sample.cpu_temp.unwrap_or(0.0)).max(tuning.gpu_curve.rpm(gpu_temp));
+            let fan = rpm.div_ceil(100) * 100;
+            Now {
+                sample,
+                fan_rpm: Some([fan, fan + 100]),
+                gpu: Gpu::Awake(GpuSample {
+                    temp: Some(gpu_temp as u8),
+                    load: Some((72.0 + 27.0 * wave(t, 2.0)) as u8),
+                    watts: Some(58.0 + 34.0 * wave(t, 2.0)),
+                    watt_limit: Some(110.0),
+                    clock_mhz: Some((1850.0 + 520.0 * wave(t, 2.5)) as u16),
+                    memory_used_mb: Some(3310),
+                    memory_total_mb: Some(6141),
+                }),
+                chassis: Some([39, 41]),
+            }
+        });
+        s.status.fan_target = s.now.fan_rpm.map(|rpm| [rpm[0]; 2]);
+    }
+
+    /// The effect that moves, for a picture of it in between.
+    fn moving(s: &mut App) {
+        on(s, Page::Lighting);
+        s.settings.lighting.get_or_insert_default().effect = Effect::Wave;
+    }
+
+    fn by_hand(s: &mut App) {
+        on(s, Page::Cooling);
+        s.settings.tuning_mut(Profile::Performance).fan_mode = FanMode::Manual;
+        s.status.fan_state = Some(FanState::HeatFloor);
+    }
+
+    pub fn idle(s: &mut App) {
+        service(s, Profile::Balanced, FanState::Firmware);
+        run(s, |t| Now { sample: sample(t, 0.06), fan_rpm: Some([0, 0]), gpu: Gpu::Asleep, chassis: Some([33, 36]) });
+    }
+}

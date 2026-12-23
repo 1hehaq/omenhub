@@ -48,6 +48,16 @@ icons! {
         r#"<path d="M2 13.5H14M2 11 5.5 9.5 9 6 13.5 3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5.5" cy="9.5" r="1.25" fill="currentColor"/><circle cx="9" cy="6" r="1.25" fill="currentColor"/>"#;
     HAND = "omenhub-hand"
         r#"<path d="M2.5 5H7M11 5H13.5M2.5 11H5M9 11H13.5" stroke="currentColor" stroke-linecap="round"/><circle cx="9" cy="5" r="2" stroke="currentColor"/><circle cx="7" cy="11" r="2" stroke="currentColor"/>"#;
+    DIAMOND = "omenhub-diamond"
+        r#"<path d="M8 1.75 14.25 8 8 14.25 1.75 8 8 1.75Z" stroke="currentColor" stroke-linejoin="round"/>"#;
+    DROP = "omenhub-drop"
+        r#"<path d="M8 1.75C8 1.75 3.5 6.5 3.5 9.75A4.5 4.5 0 0 0 12.5 9.75C12.5 6.5 8 1.75 8 1.75Z" stroke="currentColor" stroke-linejoin="round"/>"#;
+    BREATH = "omenhub-breath"
+        r#"<circle cx="8" cy="8" r="2" stroke="currentColor"/><path d="M4.1 4.1A5.5 5.5 0 0 0 4.1 11.9M11.9 4.1A5.5 5.5 0 0 1 11.9 11.9" stroke="currentColor" stroke-linecap="round"/>"#;
+    CYCLE = "omenhub-cycle"
+        r#"<path d="M13.5 6.5A5.75 5.75 0 0 0 3 5M2.5 9.5A5.75 5.75 0 0 0 13 11M3 2.25V5H5.75M13 13.75V11H10.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    WAVE = "omenhub-wave"
+        r#"<path d="M1.5 6.25C3.1 3.75 4.75 3.75 6.4 6.25 8 8.75 9.6 8.75 11.25 6.25 12.1 5 13.25 4.5 14.5 4.75M1.5 11C3.1 8.5 4.75 8.5 6.4 11 8 13.5 9.6 13.5 11.25 11 12.1 9.75 13.25 9.25 14.5 9.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#;
     SHIELD = "omenhub-shield"
         r#"<path d="M8 1.75 13 3.5V7.5C13 10.75 10.75 13.25 8 14.25 5.25 13.25 3 10.75 3 7.5V3.5L8 1.75Z" stroke="currentColor" stroke-linejoin="round"/><path d="M5.75 7.75 7.5 9.5 10.5 6.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#;
 }

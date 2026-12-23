@@ -1,4 +1,570 @@
 //! The window and its state.
 
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use omen_core::wire::{self, Report, Request};
+use omen_core::{Effect, Gpu, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
+use omen_hw::{Charge, Machine, Output, Root, outputs};
+use rune::{AppSpec, Cx, El, KeyEvent, Tx, Waker, col, row};
+use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar, is_sidebar_toggle};
+use rune_kit::{ColorInputState, ControlSize, Hsv, Kit};
+use rune_theme_opencode::icons as ic;
+
+use crate::feed::{Feed, Reading};
+use crate::history::{History, Series};
+use crate::link::{Absence, Link, News, Outbox};
+use crate::now::{Now, Readouts};
+use crate::prefs::Prefs;
+use crate::theme::{Heat, Look, PAGE_TITLE};
+use crate::ui::chart::Chart;
+use crate::hypr::Monitor;
+use crate::ui::cores::Cores;
+use crate::ui::curve::Editor;
+use crate::ui::keyboard::Keyboard;
+use crate::ui::rotor::Rotor;
+use crate::ui::tile::{Spark, Tint};
+use crate::{desktop, hypr, icons, pages};
+
 /// The sidebar's width, and the least and the most it can be dragged to.
 pub const SIDEBAR: (f32, f32, f32) = (232.0, 180.0, 340.0);
+pub const SIZE: (f32, f32) = (1180.0, 780.0);
+pub const MIN_SIZE: (f32, f32) = (880.0, 600.0);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Overview,
+    Performance,
+    Cooling,
+    Lighting,
+    Graphics,
+    Display,
+    Battery,
+    Settings,
+}
+
+impl Page {
+    pub const ALL: [Page; 8] = [
+        Page::Overview,
+        Page::Performance,
+        Page::Cooling,
+        Page::Lighting,
+        Page::Graphics,
+        Page::Display,
+        Page::Battery,
+        Page::Settings,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Overview => "Overview",
+            Page::Performance => "Performance",
+            Page::Cooling => "Cooling",
+            Page::Lighting => "Lighting",
+            Page::Graphics => "Graphics",
+            Page::Display => "Display",
+            Page::Battery => "Battery",
+            Page::Settings => "Settings",
+        }
+    }
+
+    fn icon(self) -> &'static rune::Icon {
+        match self {
+            Page::Overview => &icons::GAUGE,
+            Page::Performance => &icons::BOLT,
+            Page::Cooling => &icons::FAN,
+            Page::Lighting => &icons::LIGHTS,
+            Page::Graphics => &icons::GRAPHICS,
+            Page::Display => &ic::MONITOR,
+            Page::Battery => &icons::BATTERY,
+            Page::Settings => &ic::SETTINGS_GEAR,
+        }
+    }
+}
+
+/// Whether there is a service to ask for things.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Service {
+    /// Nothing heard yet.
+    #[default]
+    Calling,
+    Here,
+    Absent(Absence),
+}
+
+/// What decides how the pages are built, apart from what the user does. Everything else that
+/// changes with a reading goes through live handles.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Outline {
+    service: Service,
+    /// Without the numbers in it.
+    status: Status,
+    heats: [Heat; 2],
+    battery: Option<Charge>,
+    on_ac: Option<bool>,
+}
+
+/// Around the panel that holds the page.
+const FRAME_INSET: f32 = 8.0;
+/// Between two pictures of a moving light.
+const FRAME: Duration = Duration::from_millis(42);
+
+/// Which chart is which, in [`App::sparks`].
+pub const MEMORY: usize = 0;
+pub const DISK: usize = 1;
+pub const NETWORK: usize = 2;
+
+/// How something that a button started came out, and why if it failed.
+type Outcome = Result<(), String>;
+
+pub struct App {
+    pub page: Page,
+    pub sidebar: PaneState,
+    pub prefs: Prefs,
+    pub machine: Machine,
+    pub now: Now,
+    pub history: Rc<RefCell<History>>,
+    pub readouts: Readouts,
+    pub charts: [Chart; 5],
+    pub rotors: [Rotor; 2],
+    pub cores: Cores,
+    pub sparks: [Spark; 3],
+    pub editor: Editor,
+    pub keyboard: Keyboard,
+    /// The lighting zone being coloured; without one, all of them.
+    pub zone: Option<Zone>,
+    /// What the colour picker shows. Kept apart from the colour itself, which forgets the hue
+    /// of a grey.
+    pub hsv: Hsv,
+    /// The same colour, as it is typed.
+    pub typed: ColorInputState,
+    /// The colour of the desktop's theme for keyboards.
+    pub theme: Option<Rgb>,
+    /// `None` where the desktop is not Hyprland.
+    pub monitors: Option<Vec<Monitor>>,
+    pub outputs: Vec<Output>,
+    pub hooks: [Option<bool>; 2],
+    /// The wiring the user is being asked about.
+    pub asking: Option<Mux>,
+    /// Something started by a button is still running.
+    pub busy: bool,
+    pub service: Service,
+    pub status: Status,
+    pub settings: Settings,
+    /// Why the last request was refused, until it is dismissed.
+    pub trouble: Option<String>,
+    /// Shows a scene, and so neither reads the machine nor talks to the service.
+    pub staged: bool,
+    outline: Outline,
+    /// A hand is on a control, so its value here is newer than the service's.
+    editing: bool,
+    /// The effect the drawn keyboard runs, and since when.
+    effect: (Effect, u8, Instant),
+    outbox: Outbox,
+    feed: Feed,
+    link: Link,
+    readings: Option<Receiver<Reading>>,
+    news: Option<Receiver<News>>,
+    jobs: (Sender<Outcome>, Receiver<Outcome>),
+    wake: Option<Waker>,
+    epoch: Instant,
+}
+
+impl App {
+    pub fn new(machine: Machine, prefs: Prefs) -> App {
+        let history = Rc::new(RefCell::new(History::default()));
+        let spark = |lines, top| Spark::new(&history, lines, top);
+        App {
+            page: Page::default(),
+            sidebar: PaneState::new(SIDEBAR.0).range(SIDEBAR.1, SIDEBAR.2).with_width(prefs.sidebar),
+            prefs,
+            machine,
+            now: Now::default(),
+            readouts: Readouts::default(),
+            charts: Chart::all(&history),
+            rotors: Default::default(),
+            cores: Cores::default(),
+            sparks: [
+                spark(&[(Series::Memory, Tint::Third)], Some(1.0)),
+                spark(&[(Series::DiskRead, Tint::Plain), (Series::DiskWrite, Tint::Third)], None),
+                spark(&[(Series::NetDown, Tint::Plain), (Series::NetUp, Tint::Third)], None),
+            ],
+            editor: Editor::new(&history),
+            history,
+            keyboard: Keyboard::default(),
+            zone: None,
+            hsv: Hsv::new(0.0, 1.0, 1.0),
+            typed: ColorInputState::new(Hsv::new(0.0, 1.0, 1.0)),
+            theme: None,
+            monitors: None,
+            outputs: Vec::new(),
+            hooks: [None; 2],
+            asking: None,
+            busy: false,
+            service: Service::default(),
+            status: Status::default(),
+            settings: Settings::default(),
+            trouble: None,
+            staged: false,
+            outline: Outline::default(),
+            editing: false,
+            effect: (Effect::Static, 0, Instant::now()),
+            outbox: Outbox::default(),
+            feed: Feed::default(),
+            link: Link::default(),
+            readings: None,
+            news: None,
+            jobs: channel(),
+            wake: None,
+            epoch: Instant::now(),
+        }
+    }
+
+    /// Starts reading and listening.
+    fn start(&mut self, wake: Waker) {
+        if self.staged {
+            return;
+        }
+        self.wake = Some(wake.clone());
+        self.look_around();
+        self.hooks = desktop::hooks();
+        let (tx, rx) = channel();
+        self.readings = Some(rx);
+        self.feed = Feed::start(tx, wake.clone());
+        let (tx, rx) = channel();
+        self.news = Some(rx);
+        self.link = Link::start(PathBuf::from(wire::SOCKET), tx, wake);
+        self.show(true);
+    }
+
+    fn show(&self, visible: bool) {
+        self.feed.run(visible);
+        self.link.run(visible);
+    }
+
+    /// Opens a page.
+    pub fn open(&mut self, page: Page) {
+        self.page = page;
+        self.look_around();
+    }
+
+    /// Reads what only changes when somebody plugs something in or sets it elsewhere.
+    fn look_around(&mut self) {
+        if self.staged {
+            return;
+        }
+        match self.page {
+            Page::Lighting => self.theme = desktop::theme_color(),
+            Page::Graphics | Page::Display => {
+                self.monitors = hypr::monitors();
+                self.outputs = outputs(&Root::default());
+            }
+            _ => {}
+        }
+    }
+
+    /// Does something slow without holding up the window. What goes wrong is shown.
+    pub fn run(&mut self, job: impl FnOnce() -> Result<(), String> + Send + 'static) {
+        let (done, wake) = (self.jobs.0.clone(), self.wake.clone());
+        self.busy = true;
+        thread::spawn(move || {
+            // Nobody listens any more once the window is gone.
+            let _ = done.send(job());
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    }
+
+    /// Lights the drawn keyboard as the real one is lit now. How long until its next frame, if
+    /// it moves.
+    pub fn animate(&mut self) -> Option<Duration> {
+        let Some(light) = self.settings.lighting else {
+            // What the firmware shows by itself is not known here.
+            self.keyboard.show(Default::default(), 0.0);
+            return None;
+        };
+        if (self.effect.0, self.effect.1) != (light.effect, light.speed) {
+            self.effect = (light.effect, light.speed, Instant::now());
+        }
+        let colors = frame(&light, self.effect.2.elapsed().as_secs_f64(), self.now.sample.cpu_temp.unwrap_or(0.0));
+        self.keyboard.show(colors, f32::from(light.brightness) / 100.0);
+        (is_animated(light.effect) && light.brightness > 0).then_some(FRAME)
+    }
+
+    /// Takes in everything that arrived. True if the page has to be built again for it.
+    fn catch_up(&mut self, tx: &mut Tx) -> bool {
+        let news: Vec<News> = self.news.iter().flat_map(|r| r.try_iter()).collect();
+        let readings: Vec<Reading> = self.readings.iter().flat_map(|r| r.try_iter()).collect();
+        let mut rebuild = false;
+        for n in news {
+            rebuild |= self.hear(n);
+        }
+        for r in readings {
+            rebuild |= self.read(r);
+            if matches!(self.page, Page::Graphics | Page::Display) {
+                let before = (self.monitors.clone(), self.outputs.clone());
+                self.look_around();
+                rebuild |= before != (self.monitors.clone(), self.outputs.clone());
+            }
+        }
+        while let Ok(result) = self.jobs.1.try_recv() {
+            self.busy = false;
+            self.trouble = result.err().or(self.trouble.take());
+            self.look_around();
+            rebuild = true;
+        }
+        if self.page == Page::Lighting
+            && let Some(next) = self.animate()
+        {
+            tx.wake_after(next);
+        }
+        let outline = self.outline();
+        if self.outline != outline {
+            self.outline = outline;
+            rebuild = true;
+        }
+        rebuild
+    }
+
+    pub fn hear(&mut self, news: News) -> bool {
+        match news {
+            News::Connected => {
+                self.service = Service::Here;
+                self.outbox.connected();
+                self.feed.alone(false);
+            }
+            News::Lost(absence) => {
+                self.service = Service::Absent(absence);
+                self.status = Status::default();
+                self.now.chassis = None;
+                self.feed.alone(true);
+            }
+            News::Report(Report::Settings(settings)) => {
+                // While something of ours is on its way, theirs is the older one.
+                if !self.outbox.is_ahead() && !self.editing && self.settings != settings {
+                    self.settings = settings;
+                    return true;
+                }
+            }
+            News::Report(Report::Status(status)) => {
+                self.now.fan_rpm = status.fan_rpm;
+                self.now.gpu = status.gpu;
+                self.now.chassis = status.chassis;
+                self.status = status;
+            }
+            News::Report(Report::Done(result)) => {
+                self.outbox.answered();
+                if let Err(why) = result {
+                    self.trouble = Some(why);
+                    // Theirs is right now, so ask for it.
+                    self.outbox.put(Request::Watch);
+                }
+                self.flush();
+                return self.trouble.is_some();
+            }
+        }
+        false
+    }
+
+    pub fn read(&mut self, reading: Reading) -> bool {
+        if self.service != Service::Here {
+            self.now.fan_rpm = reading.fan_rpm;
+            self.now.gpu = reading.gpu;
+            self.status.profile = reading.profile;
+        }
+        self.now.sample = reading.sample;
+        let at = reading.at.map_or(0.0, |at| at.saturating_duration_since(self.epoch).as_secs_f64());
+        let row = self.now.row(at);
+        self.history.borrow_mut().push(row);
+        self.refresh()
+    }
+
+    /// Puts what is known on the screen. True if the page has to be built again for it.
+    pub fn refresh(&mut self) -> bool {
+        self.readouts.refresh(&self.now, self.prefs.degrees);
+        let mut rebuild = self.cores.refresh(&self.now.sample.cores);
+        for chart in &self.charts {
+            rebuild |= chart.refresh(self.prefs.range, self.prefs.degrees);
+        }
+        for spark in &self.sparks {
+            spark.refresh();
+        }
+        self.editor.refresh();
+        let rpm = self.now.fan_rpm.unwrap_or_default();
+        for (rotor, rpm) in self.rotors.iter_mut().zip(rpm) {
+            rotor.turn(rpm);
+        }
+        rebuild
+    }
+
+    fn outline(&self) -> Outline {
+        let gpu = match self.now.gpu {
+            Gpu::Awake(_) => Gpu::Awake(Default::default()),
+            other => other,
+        };
+        Outline {
+            service: self.service,
+            status: Status { gpu, fan_rpm: None, fan_target: None, chassis: None, ..self.status.clone() },
+            heats: [self.now.cpu_heat(), self.now.gpu_heat()],
+            battery: self.now.sample.battery.map(|b| b.charge),
+            on_ac: self.now.sample.on_ac,
+        }
+    }
+
+    /// Changes what the service keeps, here at once and there as soon as it listens.
+    pub fn change(&mut self, f: impl FnOnce(&mut Settings)) {
+        self.edit(f);
+        self.commit();
+    }
+
+    /// Changes it here only, while a hand is still on the control.
+    pub fn edit(&mut self, f: impl FnOnce(&mut Settings)) {
+        f(&mut self.settings);
+        self.editing = true;
+    }
+
+    /// Tells the service what was edited.
+    pub fn commit(&mut self) {
+        self.editing = false;
+        self.ask(Request::Apply(self.settings.clone()));
+    }
+
+    /// Goes on colouring another zone, from the colour it has.
+    pub fn pick_zone(&mut self, zone: Option<Zone>) {
+        self.zone = zone;
+        let color = pages::zone_color(&self.settings.lighting.unwrap_or_default(), zone);
+        self.hsv = Hsv::from_srgb8([color.r, color.g, color.b]).keep_hue(self.hsv);
+        self.typed.sync(self.hsv);
+    }
+
+    pub fn battery_is_low(&self) -> bool {
+        self.now.sample.battery.is_some_and(|b| b.charge == Charge::Discharging && b.percent <= 15)
+    }
+
+    pub fn ask(&mut self, request: Request) {
+        if self.service == Service::Here {
+            self.outbox.put(request);
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(request) = self.outbox.next() {
+            self.link.send(&request);
+        }
+    }
+
+    pub fn change_prefs(&mut self, f: impl FnOnce(&mut Prefs)) {
+        f(&mut self.prefs);
+        self.prefs.save();
+        self.refresh();
+    }
+
+    /// The profile whose settings the pages show and change: the one that is running.
+    pub fn profile(&self) -> Profile {
+        self.status.profile.unwrap_or(Profile::Balanced)
+    }
+}
+
+pub fn spec() -> AppSpec<App> {
+    let init = || App::new(Machine::read(&Root::default()), Prefs::load());
+    AppSpec {
+        min_size: Some(MIN_SIZE),
+        scenes: crate::scenes::SCENES,
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        setup: Some(|s, wake| s.start(wake)),
+        poll: Some(|s, _, tx| s.catch_up(tx)),
+        on_key: Some(on_key),
+        ..AppSpec::new("omenhub", SIZE, init, view)
+    }
+}
+
+pub fn window() -> rune::App<App> {
+    rune::App::new(spec()).app_id(crate::ID).on_visibility(|s, visible, _| s.show(visible)).trim_c_heap_at_rest(true)
+}
+
+fn on_key(s: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if is_sidebar_toggle(event) {
+        s.sidebar.toggle();
+        return true;
+    }
+    if event.is_command('q') || event.is_command('w') {
+        tx.quit();
+        return true;
+    }
+    if event.is_command(',') {
+        s.open(Page::Settings);
+        return true;
+    }
+    for (page, digit) in Page::ALL.into_iter().zip('1'..='9') {
+        if event.is_command(digit) {
+            s.open(page);
+            return true;
+        }
+    }
+    false
+}
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let look = Look::of(s.prefs.appearance.is_dark(cx.system_dark()));
+    let k = look.k;
+    cx.foreground(k.c.text_base);
+    cx.focus_ring(2.0, 2.0, k.c.border_focus);
+    cx.help_look(rune_kit::TooltipStyle::from_kit(k, rune_kit::TooltipAppearance::Compact).help_look());
+    // The open sidebar takes the place of the frame on its side.
+    let start = if s.sidebar.is_open() { s.sidebar.width() } else { FRAME_INSET };
+    let panel = cx.window_width() - start - FRAME_INSET;
+
+    let mut overlays = Vec::new();
+    let page = pages::view(s, look, panel, &mut overlays);
+    let title = rune::text(s.page.title()).key("title").font(PAGE_TITLE).color(k.c.text_base).role("heading").pl(16.0);
+    let toolbar = Toolbar::new().leading(title).label(s.page.title()).trailing(pages::toolbar(s, look, panel));
+    let toggle = SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header();
+    let window = SplitView::new(page)
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
+        .on_sidebar_width_change(|s: &mut App, width| s.change_prefs(|p| p.sidebar = width))
+        .toolbar(toolbar)
+        .titlebar_inset(cx.titlebar_inset())
+        .frame_inset(FRAME_INSET)
+        .toolbar_in_panel()
+        .sidebar_padding(18.0, 10.0)
+        .sidebar_toggle(toggle)
+        .reduced_motion(cx.is_reduced_motion())
+        .build(k);
+    rune_kit::root(window, overlays)
+}
+
+fn sidebar(s: &App, k: &Kit) -> El {
+    let entry = |page: Page| {
+        SidebarRow::new(page.title())
+            .icon(page.icon())
+            .height(32.0)
+            .selected(s.page == page)
+            .on_select(move |s: &mut App, _| s.open(page))
+            .build(k)
+            .key(page.title())
+    };
+    let (last, main) = Page::ALL.split_last().unwrap_or((&Page::Settings, &[]));
+    let bar = Sidebar::new().label("Pages").inset(0.0).header_gap(4.0).header_padding(0.0, 12.0).row_gap(2.0);
+    main.iter().fold(bar.header(brand(k)), |bar, &page| bar.child(entry(page))).footer(entry(*last)).build(k)
+}
+
+/// Beside the button that closes the sidebar, in the band where a title bar would be.
+fn brand(k: &Kit) -> El {
+    row()
+        .key("brand")
+        .h(36.0)
+        .mt(-42.0)
+        .px(8.0)
+        .gap(9.0)
+        .center_y()
+        .child(rune::icon(&icons::OMEN, 20.0))
+        .child(col().child(rune::text("omenhub").font(k.ty.body_medium).color(k.c.text_base)))
+}

@@ -1,9 +1,10 @@
 //! The latest reading as the pages show it: words for people and levels for meters.
 
 use omen_core::{Gpu, GpuSample};
-use omen_hw::{Battery, Sample};
+use omen_hw::{Battery, Charge, Sample};
 use rune::{El, Live, LiveText, TextStyle, text};
 
+use crate::history::{Row, Series};
 use crate::theme::Heat;
 
 /// What stands where a number is not known.
@@ -37,6 +38,29 @@ impl Now {
 
     pub fn gpu_heat(&self) -> Heat {
         Heat::of(self.gpu_sample().temp.map(f32::from), GPU_HEAT.0, GPU_HEAT.1)
+    }
+
+    /// What the charts keep of this moment.
+    pub fn row(&self, at: f64) -> Row {
+        let s = &self.sample;
+        let g = self.gpu_sample();
+        let mut row = Row::new(at);
+        row.set(Series::CpuTemp, s.cpu_temp);
+        row.set(Series::GpuTemp, g.temp.map(f32::from));
+        row.set(Series::CpuLoad, s.cpu_load);
+        row.set(Series::GpuLoad, g.load.map(|l| f32::from(l) / 100.0));
+        row.set(Series::CpuWatts, s.package_watts);
+        row.set(Series::GpuWatts, g.watts);
+        row.set(Series::CpuFan, self.fan_rpm.map(|f| f[0].into()));
+        row.set(Series::GpuFan, self.fan_rpm.map(|f| f[1].into()));
+        row.set(Series::Memory, Level::Memory.of(self));
+        row.set(Series::DiskRead, s.disk.map(|r| r.input as f32));
+        row.set(Series::DiskWrite, s.disk.map(|r| r.output as f32));
+        row.set(Series::NetDown, s.net.map(|r| r.input as f32));
+        row.set(Series::NetUp, s.net.map(|r| r.output as f32));
+        let flow = s.battery.and_then(|b| b.watts.map(|w| if b.charge == Charge::Discharging { -w } else { w }));
+        row.set(Series::BatteryWatts, flow);
+        row
     }
 
     fn core_mhz(&self) -> Option<u16> {
@@ -101,17 +125,17 @@ listed! {
     CpuTemp, CpuLoad, CpuClock, CpuWatts,
     GpuTemp, GpuLoad, GpuClock, GpuWatts, GpuMemory, GpuWattLimit,
     IgpuTemp, IgpuLoad, IgpuClock,
-    CpuFan, GpuFan,
+    CpuFan, GpuFan, FanPercent,
     MemoryUsed, MemoryPercent, SwapUsed,
     DiskRead, DiskWrite, NetDown, NetUp,
     SsdTemp, WifiTemp, MemoryTemp, DeckTemp, AirTemp,
-    BatteryPercent, BatteryWatts, BatteryVolts, BatteryEnergy,
+    BatteryPercent, BatteryWatts, BatteryVolts, BatteryEnergy, BatteryHealth,
 }
 
 listed! {
     /// Something shown as a part of a whole, from 0 to 1.
     Level, LEVELS:
-    CpuTemp, CpuLoad, GpuTemp, GpuLoad, GpuMemory, IgpuLoad, CpuFan, GpuFan, Memory, Battery,
+    CpuTemp, CpuLoad, GpuTemp, GpuLoad, GpuMemory, IgpuLoad, CpuFan, GpuFan, Fans, Memory, Battery, BatteryHealth,
 }
 
 const GB: f32 = 1024.0 * 1024.0 * 1024.0;
@@ -171,6 +195,7 @@ impl Value {
             Value::IgpuClock => gigahertz(igpu.mhz),
             Value::CpuFan => now.fan_rpm.map(|f| f[0].to_string()),
             Value::GpuFan => now.fan_rpm.map(|f| f[1].to_string()),
+            Value::FanPercent => percent(Level::Fans.of(now)),
             Value::MemoryUsed => s.memory.map(|m| format!("{:.1}", m.used as f32 / GB)),
             Value::MemoryPercent => percent(Level::Memory.of(now)),
             Value::SwapUsed => s.memory.map(|m| format!("{:.1}", m.swap_used as f32 / GB)),
@@ -186,6 +211,7 @@ impl Value {
             Value::BatteryPercent => now.battery(|b| Some(b.percent.to_string())),
             Value::BatteryWatts => watts(now.battery(|b| b.watts)),
             Value::BatteryVolts => now.battery(|b| b.volts).map(|v| format!("{v:.1}")),
+            Value::BatteryHealth => percent(Level::BatteryHealth.of(now)),
             Value::BatteryEnergy => now.battery(|b| b.energy).map(|e| format!("{e:.1}")),
         })
     }
@@ -207,7 +233,9 @@ impl Level {
             Level::IgpuLoad => s.igpu.and_then(|i| i.load),
             Level::CpuFan => fan(0),
             Level::GpuFan => fan(1),
+            Level::Fans => Some((fan(0)? + fan(1)?) / 2.0),
             Level::Memory => s.memory.filter(|m| m.total > 0).map(|m| m.used as f32 / m.total as f32),
+            Level::BatteryHealth => now.battery(|b| b.health()),
             Level::Battery => s.battery.map(|b| f32::from(b.percent) / 100.0),
         }
     }
@@ -218,6 +246,8 @@ impl Level {
 pub struct Readouts {
     texts: [LiveText; VALUES],
     levels: [Live<f32>; LEVELS],
+    /// The same as stretches of a ring, from its start.
+    arcs: [Live<[f32; 2]>; LEVELS],
 }
 
 impl Default for Readouts {
@@ -225,6 +255,7 @@ impl Default for Readouts {
         Readouts {
             texts: std::array::from_fn(|_| LiveText::new(UNKNOWN)),
             levels: std::array::from_fn(|_| Live::new(0.0)),
+            arcs: std::array::from_fn(|_| Live::new([0.0; 2])),
         }
     }
 }
@@ -235,7 +266,9 @@ impl Readouts {
             self.texts[value as usize].set(value.show(now, degrees));
         }
         for &level in Level::ALL {
-            self.levels[level as usize].set(level.of(now).unwrap_or(0.0).clamp(0.0, 1.0));
+            let part = level.of(now).unwrap_or(0.0).clamp(0.0, 1.0);
+            self.levels[level as usize].set(part);
+            self.arcs[level as usize].set([0.0, part]);
         }
     }
 
@@ -246,6 +279,10 @@ impl Readouts {
 
     pub fn level(&self, level: Level) -> &Live<f32> {
         &self.levels[level as usize]
+    }
+
+    pub fn arc(&self, level: Level) -> &Live<[f32; 2]> {
+        &self.arcs[level as usize]
     }
 }
 
