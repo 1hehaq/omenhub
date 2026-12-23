@@ -354,6 +354,57 @@ fn the_charger_switches_profiles_only_when_asked_to() {
 }
 
 #[test]
+fn the_profile_of_a_power_source_outlasts_the_desktops_own_choice() {
+    // Omarchy remembers a profile for each power source as well, and sets it about a second later.
+    let desktop = |sim: &mut Sim, profile: &str| {
+        sim.f.set(PROFILE, profile);
+        sim.change(Change::Profile);
+    };
+    let mut sim = Sim::new(&with(|s| s.automation.on_ac = Some(Profile::Balanced)));
+    sim.f.set(CHARGER, "0");
+    sim.change(Change::Power);
+    sim.run(1);
+    desktop(&mut sim, "low-power");
+    assert_eq!(sim.writes(), Vec::<String>::new(), "nothing was asked for on battery");
+    assert_eq!(sim.service.status().profile, Some(Profile::Eco));
+
+    sim.run(60);
+    sim.f.set(CHARGER, "1");
+    sim.change(Change::Power);
+    // The kernel reports omenhub's own choice too.
+    sim.change(Change::Profile);
+    sim.run(1);
+    desktop(&mut sim, "performance");
+    assert_eq!(sim.writes(), ["platform_profile=balanced", "platform_profile=balanced"]);
+    assert_eq!(sim.service.status().profile, Some(Profile::Balanced));
+
+    // Once is enough: what insists has its way, or the two would go on forever.
+    desktop(&mut sim, "performance");
+    assert_eq!(sim.writes(), Vec::<String>::new());
+
+    // Whoever chooses in omenhub itself is not overruled.
+    sim.f.set(CHARGER, "0");
+    sim.change(Change::Power);
+    sim.f.set(CHARGER, "1");
+    sim.change(Change::Power);
+    sim.writes();
+    sim.service.choose_profile(sim.now, Profile::Eco).expect("chosen");
+    sim.change(Change::Profile);
+    assert_eq!(sim.writes(), ["platform_profile=low-power"]);
+
+    // Long after the charger came, it is a person who chooses.
+    sim.f.set(CHARGER, "0");
+    sim.change(Change::Power);
+    sim.f.set(CHARGER, "1");
+    sim.change(Change::Power);
+    sim.run(20);
+    sim.writes();
+    desktop(&mut sim, "performance");
+    assert_eq!(sim.writes(), Vec::<String>::new());
+    assert_eq!(sim.service.status().profile, Some(Profile::Performance));
+}
+
+#[test]
 fn finding_out_about_the_charger_is_not_plugging_it_in() {
     let f = Fixture::new();
     f.remove(CHARGER);

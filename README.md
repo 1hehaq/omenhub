@@ -126,6 +126,9 @@ through a line in `~/.config/hypr/bindings.lua`. The other gives the keyboard th
 **theme**, through a script in `~/.config/omarchy/hooks/theme-set.d`. Switching them off removes
 exactly that. Omarchy's brightness keys for the keyboard work as they are.
 
+Omarchy remembers a power profile for the charger and one for the battery. omenhub leaves that to
+Omarchy until you choose a profile under *Battery*, *Profile by power source*. From then on yours counts.
+
 ## What it costs
 
 Measured on a 16-xd0xxx, in per cent of one of the sixteen processor threads:

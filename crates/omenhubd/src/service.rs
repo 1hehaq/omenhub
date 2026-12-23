@@ -32,6 +32,10 @@ const BACKLIGHT_SETTLES: Duration = Duration::from_millis(300);
 /// is long enough to come after it.
 const CHARGER_SETTLES: Duration = Duration::from_secs(2);
 
+/// Desktops have a profile for each power source too and set theirs a moment after the charger came
+/// or went. Until then the choice made here is made once more if it is undone.
+const PROFILE_SETTLES: Duration = Duration::from_secs(5);
+
 /// Dragging a slider changes the settings many times a second; the disk gets the last one.
 const SAVE_AFTER: Duration = Duration::from_secs(1);
 
@@ -94,6 +98,8 @@ pub struct Service {
     limits_check: Option<Duration>,
     save_at: Option<Duration>,
     charge_again: Option<Duration>,
+    /// What the new power source asked for, and until when it is made sure of.
+    profile_wanted: Option<(Profile, Duration)>,
 
     storage_problem: Option<String>,
     problems: BTreeMap<Part, String>,
@@ -131,6 +137,7 @@ impl Service {
             limits_check: None,
             save_at: None,
             charge_again: None,
+            profile_wanted: None,
             storage_problem,
             problems: BTreeMap::new(),
         }
@@ -387,7 +394,18 @@ impl Service {
 
     pub fn changed(&mut self, now: Duration, change: Change) {
         match change {
-            Change::Profile => self.adopt_profile(now),
+            Change::Profile => {
+                self.adopt_profile(now);
+                if let Some((profile, until)) = self.profile_wanted
+                    && self.status.profile != Some(profile)
+                {
+                    // Once, or two programs that both insist would go on forever.
+                    self.profile_wanted = None;
+                    if now < until {
+                        self.follow_charger(now, profile);
+                    }
+                }
+            }
             Change::Backlight => self.backlight_check = Some(now + BACKLIGHT_SETTLES),
             Change::Module => self.tick(now, false),
             Change::Power => {
@@ -395,9 +413,10 @@ impl Service {
                 if on_ac != self.on_ac && self.on_ac.is_some() {
                     self.limits_check = Some(now + CHARGER_SETTLES);
                     let Automation { on_ac: plugged, on_battery } = self.settings.automation;
-                    if let Some(profile) = if on_ac == Some(true) { plugged } else { on_battery } {
-                        let result = self.choose_profile(now, profile);
-                        self.note(Part::Profile, result);
+                    let profile = if on_ac == Some(true) { plugged } else { on_battery };
+                    self.profile_wanted = profile.map(|p| (p, now + PROFILE_SETTLES));
+                    if let Some(profile) = profile {
+                        self.follow_charger(now, profile);
                     }
                 }
                 self.on_ac = on_ac;
@@ -434,7 +453,18 @@ impl Service {
         self.problems.values().next().map_or(Ok(()), |e| Err(e.clone()))
     }
 
+    fn follow_charger(&mut self, now: Duration, profile: Profile) {
+        let result = self.set_profile(now, profile);
+        self.note(Part::Profile, result);
+    }
+
+    /// A person's choice, which comes before that of a power source.
     pub fn choose_profile(&mut self, now: Duration, profile: Profile) -> Result<(), String> {
+        self.profile_wanted = None;
+        self.set_profile(now, profile)
+    }
+
+    fn set_profile(&mut self, now: Duration, profile: Profile) -> Result<(), String> {
         self.controls.set_profile(profile)?;
         self.adopt_profile(now);
         Ok(())
