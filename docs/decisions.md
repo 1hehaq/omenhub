@@ -17,6 +17,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | A changed manual speed is followed at once; only the curve and the heat rule slow down gently | a hand on a slider wants an answer | – |
 | The top speed is 6200 rpm | it is in this BIOS version's own table | 100 rpm with later versions, which Maximum still reaches |
 | When the service has ended, the clean-up does not check whether the fans turn | what this board does after a hand-over has not been measured yet, see step 7 of the [checklist](hardware-checklist.md) | the fans could stay slow for a while |
+| Speeds and the graphics switch are read by the service only, and the window is told | a fan reading waits 25 ms for the embedded controller, and reading the switch stops every core for 2.7 ms | – |
 | There is no extra step before sleep: the module gives the fans back by itself, and the service notices that time has jumped | one moving part less | the fans keep your speed in sleep |
 
 ## Power, battery and graphics
@@ -29,6 +30,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | The first power reading of the NVIDIA chip after it wakes is left out if it is above 1.5 times its limit | it says 588 W, also in `nvidia-smi` | a real peak above 165 W is missing for a second |
 | NVIDIA's library is asked by a small process without rights | inside the service it took 27 MB, and a hang would have stopped the fan control | one process start each time the chip wakes |
 | The dialog for the graphics switch has no restart button | restarting is yours to do | one step more |
+| `omenctl cpu` and `omenctl charge` instead of one `limit` | there are two limits | – |
 
 ## Keyboard
 
@@ -44,6 +46,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | It is built at the first start of each kernel by a script of its own, not by DKMS | nothing more to install, and the script can leave out a module that crashed | without the kernel's headers there is no module, and the window says so |
 | A mark lies on the disk during the first minute after loading. If the next start finds it, the module stays out. If the mark cannot be written, too | a crash must not repeat at every start | a power cut in that minute leaves the module out until the mark is deleted |
 | The script may compile and load this one module and nothing else | it runs as root | if a future kernel needs more for that, most controls are missing until its rights are widened |
+| `omenhub=off` on the kernel command line leaves out module and service | a way out that works before anything runs | – |
 | It is not unloaded at shutdown | it gives the fans back in its own shutdown step | – |
 
 ## The window
@@ -59,6 +62,8 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | Only the parts of Rune that are used are built in | smaller, and 16 pages came out the same to the pixel | something switched off by mistake would do nothing, silently |
 | Nothing can be changed before the saved settings and the state of the laptop are known | a change sends all settings, so an early one would replace the saved ones | a few milliseconds at the start |
 | *Start service* starts it now. Starting it with the laptop is a switch of its own | nobody should get it at every start without having asked | one click more |
+| The title of a page stands in the bar at the top, and Ctrl+B closes the sidebar | OpenCode Desktop does it this way | – |
+| The line of the heat rule in the curve editor comes from the same numbers the service uses | the picture must not promise something else | – |
 | The curve editor is tested through its functions, and by hand with a real pointer on an invisible desktop | there is no pointer in the automatic tests | a wrong grip area would be seen, not tested |
 | Hyprland is asked in its text form, not in JSON | one small parser instead of a library | if the text changes, the Display page loses its rates |
 | A refresh rate is set through Omarchy's own tool, or else through Hyprland, and then read back | Omarchy keeps it after a restart | without Omarchy it lasts until you log out |
