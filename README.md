@@ -1,0 +1,173 @@
+<p align="center">
+  <img src="crates/omenhub/assets/omen.svg" width="96" alt="">
+</p>
+<h1 align="center">omenhub</h1>
+<p align="center">The control panel for HP OMEN 16 laptops that Linux never had.</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
+    <img src="docs/images/overview-dark.png" width="900" alt="The Overview page: temperature, load and power of processor and graphics, both fans, the battery, and their history">
+  </picture>
+</p>
+
+HP makes OMEN Gaming Hub for Windows only. omenhub does its job on Linux: performance modes, fans,
+keyboard lighting, power limits and the graphics switch, with live readings from the laptop's own
+sensors. It is written from scratch, down to the kernel module that talks to the firmware, and needs
+no other OMEN tool.
+
+*The pictures here show sample readings, so that every page has something on it. The app itself only
+shows what it measured.*
+
+## What it does
+
+| | OMEN Gaming Hub | omenhub |
+|---|---|---|
+| Eco, Balanced, Performance | ✓ | ✓, in step with Fn+P and your desktop's own power menu |
+| Fans | Auto, Max, Manual | Automatic, Curve, Manual, Maximum, for each mode |
+| Processor power limit | ✓ | 30 to 60 W, for each mode |
+| Graphics power boost | ✓ | ✓, for each mode |
+| Keyboard zones and effects | ✓ | Still, Breathing, Cycle, Wave, Heat |
+| Graphics switch | ✓ | Hybrid or NVIDIA only, after a restart |
+| Readings | ✓ | the same and more, with a history of up to an hour |
+| Battery charge limit | – | 50 to 95 % |
+| Refresh rate | – | for each monitor, on Hyprland |
+| Modes for charger and battery | – | ✓ |
+| Command line | – | `omenctl` |
+
+Not here, on purpose: network booster, background program killer, game library, rewards and OMEN AI,
+which are not about the laptop, and undervolting, which can crash it.
+
+<p align="center"><img src="docs/images/cooling-dark.png" width="900" alt="The Cooling page: both fans, the four ways to control them, and the curve editor with the current temperature on it"></p>
+<p align="center"><img src="docs/images/lighting-dark.png" width="900" alt="The Lighting page: the keyboard with its four zones in their colours, the effects, and a colour picker"></p>
+
+## Will it work on my laptop?
+
+It is made for the **OMEN 16-xd0xxx** with the mainboard **8BCD**, on one with a Ryzen 7 7840HS and a
+GeForce RTX 4050. This prints yours:
+
+```bash
+cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name
+```
+
+On any other board the kernel module refuses to load, because the same commands mean other things
+there. The window still shows all readings, and the modes and the graphics switch where Linux itself
+offers them.
+
+You need systemd, a Vulkan driver for the chip that drives your screen, and Wayland or X11. The kernel
+module is built on your laptop, for which `gcc`, `make` and the headers of your kernel must be
+installed.
+
+## Install
+
+On Arch Linux and its relatives, such as Omarchy:
+
+```bash
+cd packaging && makepkg -si
+```
+
+Elsewhere, with Rust 1.99 or newer:
+
+```bash
+make && sudo make install
+```
+
+Open omenhub and press *Start service*. The service is what controls the laptop; the window only asks
+it to. This does the same:
+
+```bash
+sudo systemctl start omenhubd
+```
+
+Look around, and when everything is as it should be, switch on *Settings → Start with the laptop*, or:
+
+```bash
+sudo systemctl enable omenhubd
+```
+
+Until then, any restart gives you the laptop as it was.
+
+To remove it, use `sudo pacman -Rns omenhub` or `sudo make uninstall`. Both give the fans and the
+battery back to the firmware first.
+
+## What keeps the laptop safe
+
+- **The fans cannot be stopped.** Nothing in omenhub can ask for less than 2000 rpm.
+- **Heat wins.** From 85 °C the fans run at 4500 rpm or more, whatever you set. After ten seconds at
+  95 °C they run at full speed until the laptop has cooled down.
+- **A crash is harmless.** The firmware forgets a speed after two minutes, and the service has to
+  repeat it. If omenhub dies, the fans go back to the firmware, first by a clean-up that systemd runs,
+  and without that by themselves.
+- **Only known commands.** The module checks every value again and has no way to say anything else. It
+  never touches the embedded controller, processor registers or voltages.
+- **A way out.** If the laptop goes down soon after loading the module, the next start leaves it out.
+  `omenhub=off` on the kernel command line leaves out everything.
+
+How and why is in [docs/architecture.md](docs/architecture.md).
+
+## The command line
+
+```text
+omenctl                          what the laptop is doing
+omenctl json                     the same for a status bar
+omenctl profile performance
+omenctl fan curve                or auto, max, or a speed such as 3500
+omenctl cpu 45                   watts, or default
+omenctl light static 00c0ff ffffff 3d7bff 6a4cff   left, WASD, centre, right
+omenctl charge 80                percent, or off
+```
+
+`omenctl --help` lists the rest.
+
+## On Omarchy
+
+*Settings* has two switches that are off until you want them. One lets the **OMEN key** open omenhub,
+through a line in `~/.config/hypr/bindings.lua`. The other gives the keyboard the colour of your
+**theme**, through a script in `~/.config/omarchy/hooks/theme-set.d`. Switching them off removes
+exactly that. Omarchy's brightness keys for the keyboard work as they are.
+
+## What it costs
+
+Measured on a 16-xd0xxx, in per cent of one of the sixteen processor threads:
+
+| | Processor | Memory |
+|---|---|---|
+| Window in use, on the Overview | 4.4 % | 64 MB, 16 of them its own |
+| Window beside another one | 2.8 % | |
+| Window hidden | 0 % | |
+| Service, fans automatic and light still | under 0.1 % | 3.4 MB |
+
+The first picture is there 30 ms after the start. The NVIDIA chip stays asleep all the time: omenhub
+never wakes it, neither to read it nor to draw.
+
+## Working on it
+
+```bash
+cargo test --workspace
+```
+
+| | |
+|---|---|
+| `make check` | lints and all tests that run without a virtual machine |
+| `make -C kernel test` | the module and the service on a pretend laptop in a virtual machine |
+| `cargo run -p omenhub --features pictures -- --snap page.png --scene cooling` | a picture of a page |
+
+- [docs/architecture.md](docs/architecture.md): the parts, who may do what, and why
+- [docs/protocol.md](docs/protocol.md): how the firmware is asked
+- [docs/hardware-checklist.md](docs/hardware-checklist.md): what to check on a real laptop
+- [docs/troubleshooting.md](docs/troubleshooting.md): when something is wrong
+
+## Thanks
+
+omenhub is drawn with [Rune](https://github.com/anomalyco/rune) and wears the theme of
+[OpenCode Desktop](https://opencode.ai). What it knows about the firmware was learned from the Linux
+kernel, [OmenMon](https://github.com/OmenMon/OmenMon), [ohman](https://github.com/P4R1H/ohman) and
+others named in [docs/protocol.md](docs/protocol.md#sources), without taking their code.
+
+## Licence
+
+The programs are under the [MIT licence](LICENSE), the kernel module under GPL-2.0.
+
+omenhub is not made, supported or approved by HP. OMEN and the OMEN logo are trademarks of HP Inc. and
+are used here to say which laptops this is for. The logo file is from
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:HP_Omen_logo.svg).

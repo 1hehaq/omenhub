@@ -1,0 +1,99 @@
+# When something is wrong
+
+## The laptop does not start properly any more
+
+**It went down within a minute after omenhub started:** restart it. The module is left out the next
+time, and the window says so.
+
+**It goes down later:** start it once without omenhub, in one of these ways:
+
+- Add `omenhub=off` to the kernel command line, if your boot menu lets you edit an entry.
+- Choose a snapshot from before the installation, if your boot menu offers them, as Omarchy's does.
+
+Then keep it off until you know more:
+
+```bash
+sudo systemctl disable omenhubd.service
+```
+
+As long as *Settings → Start with the laptop* is off, any restart is enough.
+
+## "Watching only"
+
+The window cannot reach the service.
+
+| It says | Do this |
+|---|---|
+| the service is not installed | Install the package. Running `omenhub` from the source directory alone only shows readings. |
+| until the omenhub service runs | Press *Start service*, or run `sudo systemctl start omenhubd`. To have it after every restart, switch on *Settings → Start with the laptop*. |
+| your account is not in the wheel group | `sudo usermod -aG wheel <name>`, then log in again. This also lets the account use `sudo` on most systems. |
+
+## "The kernel module is not loaded"
+
+The window says why.
+
+| Reason | Do this |
+|---|---|
+| The headers of the kernel are not installed | Install `linux-headers`, or the package with that ending for your kernel, such as `linux-omarchy-headers`. Then restart. |
+| It could not be built | `/var/lib/omenhub-module/build.log` has the compiler's words. A new kernel may have changed something the module uses. |
+| Secure Boot only lets signed modules in | Sign the module with your own key, or switch Secure Boot off in the BIOS. |
+| This laptop's mainboard is not one it knows | The module is written for the OMEN 16-xd0xxx, mainboard `8BCD`. Others use the same commands with other meanings, so it stays out. |
+| The laptop went down within a minute | Look at `journalctl -b -1 -k` first. To try again, delete `/var/lib/omenhub-module/loading` and restart. |
+
+After you fixed it, this loads the module without a restart:
+
+```bash
+sudo systemctl restart omenhub-module.service
+```
+
+## Fans
+
+**The fans stay loud after I chose Automatic.** The firmware takes a few minutes to return to its own
+curve after software has set speeds.
+
+**The fans are faster than my curve.** From 85 °C on they never run slower than 4500 rpm, and after ten
+seconds at 95 °C they run at full speed. The Cooling page says when this is so.
+
+**The fans do not follow at all.** The firmware can take them over when the laptop gets hot. Change the
+profile and back.
+
+**"Back to automatic".** The temperature could not be read three times in a row, so the firmware got the
+fans. `journalctl -u omenhubd` says more.
+
+## Keyboard
+
+**The colours are on the wrong keys.** The order of the four zones was put together from reports. Please
+say which key has which colour, and what `cat /sys/class/dmi/id/board_name` prints.
+
+**Another program changes the colours.** The last one to write wins. Switch the other one off, or let go
+of the keyboard with `omenctl light release`.
+
+## Battery
+
+**It stays at the limit, although I switched omenhub off.** With a limit set, the laptop keeps the
+battery from charging while it is off. Switch the limit off, or run `omenctl charge off`, before you
+shut down. Removing the package does it, too.
+
+**It does not charge, and omenhub is gone.** This gives the battery back to the firmware, as long as the
+module is loaded:
+
+```bash
+echo auto | sudo tee /sys/devices/platform/omenhub/charge_mode
+```
+
+## Graphics
+
+**The NVIDIA chip never sleeps.** omenhub does not wake it and stops asking when it idles. `omenctl`
+shows its state. Whatever else uses it is listed by `nvidia-smi`, which wakes it too.
+
+**The screen stays black after switching to NVIDIA only.** The desktop did not find the NVIDIA chip. Press
+Ctrl+Alt+F3 for a text console, log in, run `omenctl graphics hybrid`, and restart.
+
+## Reporting a problem
+
+*Settings → About → Copy details* puts the versions and the laptop's type on the clipboard. It has no
+serial numbers. These say what the service and the module did since the start:
+
+```bash
+journalctl -b -u omenhubd -u omenhub-module
+```

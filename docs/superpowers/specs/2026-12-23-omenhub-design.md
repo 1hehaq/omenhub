@@ -35,7 +35,8 @@ The owner's words that shape every decision:
 
 - Undervolting, SMU tuning, fan-table replacement and any embedded-controller access. The
   register maps in circulation are known not to fit `8BCD`.
-- OGH's cloud parts: OMEN AI, rewards, games library, network booster.
+- OGH's cloud parts and what is not about the laptop: OMEN AI, rewards, games library, network
+  booster, and the "Optimizer", which ends Windows background programs.
 - Boards other than `8BCD` for anything our kernel module does. Features that come from the
   in-tree `hp-wmi` driver work wherever that driver offers them.
 
@@ -140,11 +141,12 @@ having to notice. Handing back on purpose uses the firmware's own "fans by BIOS"
 | Mode | What it does |
 |---|---|
 | Auto | The firmware's own control. The default everywhere. |
-| Curve | Temperature to rpm per fan, linear between points. |
+| Curve | Two curves from temperature to rpm, one for each chip, linear between points. Both fans run at the faster of the two, because they share their heat pipes. |
 | Manual | Fixed rpm per fan. |
 | Max | The firmware's full-speed switch. |
 
-Safety rules, all enforced in the service whatever the client sends:
+Safety rules, enforced in the service whatever the client sends. Rules 2 and 3 are for curve and
+manual: in Auto the firmware decides, and Max has nothing above it.
 
 1. **Floor 2000 rpm.** Level 0 can stop the fans, so nothing in omenhub can write it.
 2. **Heat overrides quiet.** Above 85 °C curve and manual modes run at least 4500 rpm.
@@ -154,8 +156,10 @@ Safety rules, all enforced in the service whatever the client sends:
 5. **Stopped means Max.** A fan reading 0 rpm for 10 s, or three failed writes, asks for full
    speed and raises an alert. This also holds in Auto: a hand-back is watched, not trusted.
 6. **Leaving is safe.** Exit, crash, watchdog kill and sleep all hand back to the firmware: the
-   service itself, `ExecStopPost=` after it, and a system-sleep hook before sleep. The speed
-   written last is never a low one, because the firmware can return to it for minutes.
+   service itself, `ExecStopPost=` after it, and the kernel module when the laptop goes to sleep
+   or the module is removed. The speed written last is never a low one, because the firmware can
+   return to it for minutes. The profile's own graphics switches are put back too: `hp-wmi` reads
+   the profile from them when it loads.
 
 Temperatures use the median of three samples. Speed rises at once and falls at most 300 rpm per
 second after a 4 s hold, so the fans do not hunt.
@@ -169,15 +173,21 @@ colour write, at most 30 per second, and a static effect writes once.
 ### Battery
 
 Charging stops at the limit (50–95 %) and resumes 5 % below it, using the firmware's inhibit
-switch. With the limit off, or the service stopped, the switch returns to `auto`.
+switch. With the limit off, or the service stopped, the switch returns to `auto`. Only when the
+laptop is switched off with a limit set does it stay, so that the limit holds while it is off.
 
 ### NVIDIA telemetry
 
 NVML is opened with our own `dlopen` binding only while
-`/sys/bus/pci/devices/…/power/runtime_status` reads `active`. After five idle samples the service
-closes NVML and waits 20 s before the next look, so the GPU can fall asleep. The app gets GPU
-data from the service and polls it itself only when the service is absent, so two pollers never
-keep the GPU awake between them.
+`/sys/bus/pci/devices/…/power/runtime_status` reads `active`. It runs in a helper process, as
+nobody when the service starts it: the library is 30 MB, closed, and can hang with its driver, and
+none of that belongs in a root service. After five idle samples the helper ends and the service
+waits 20 s before the next look, so the GPU can fall asleep. The app gets GPU data from the service
+and polls it itself only when the service is absent, so two pollers never keep the GPU awake
+between them.
+
+Drawing must not wake it either. The Vulkan loader asks every driver, so the app tells it to leave
+NVIDIA's alone while another chip drives a screen.
 
 ## App
 
@@ -200,7 +210,7 @@ Performance mode, never for decoration.
 | Graphics | Which GPU drives the display, switch with restart notice, dGPU state and live load |
 | Display | Refresh rate per monitor through Hyprland's socket, panel facts |
 | Battery | Charge limit, health, cycle count, power flow history, AC/battery automation |
-| Settings | Start-up, OMEN key, appearance, units, component status, versions, about |
+| Settings | OMEN key, appearance, units, component status, versions, about |
 
 ### Behaviour
 
@@ -213,13 +223,13 @@ Performance mode, never for decoration.
 
 ### Budgets
 
-| Measure | Limit |
-|---|---|
-| App CPU at rest on Overview | under 2 % of one core |
-| App CPU while hidden | 0 % |
-| Service CPU, auto fans, static light | under 0.3 % of one core |
-| Service resident memory | under 8 MB |
-| App start to first frame | under 400 ms |
+| Measure | Limit | Measured |
+|---|---|---|
+| App CPU at rest on Overview | under 2 % of one core | 4.4 %, and 2.8 % beside another window. Missed: the fans turn all the time, and each picture costs Rune 0.9 ms |
+| App CPU while hidden | 0 % | 0 % |
+| Service CPU, auto fans, static light | under 0.3 % of one core | under 0.1 % |
+| Service resident memory | under 8 MB | 3.4 MB |
+| App start to first frame | under 400 ms | 30 ms |
 
 ## Verification
 
