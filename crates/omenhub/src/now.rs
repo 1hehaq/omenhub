@@ -1,0 +1,304 @@
+//! The latest reading as the pages show it: words for people and levels for meters.
+
+use omen_core::{Gpu, GpuSample};
+use omen_hw::{Battery, Sample};
+use rune::{El, Live, LiveText, TextStyle, text};
+
+use crate::theme::Heat;
+
+/// What stands where a number is not known.
+pub const UNKNOWN: &str = "–";
+
+/// Where a temperature starts to matter, in °C: warm, then hot. The processor's own limit is 100,
+/// the GPU slows itself down from 87.
+pub const CPU_HEAT: (f32, f32) = (80.0, 92.0);
+pub const GPU_HEAT: (f32, f32) = (75.0, 84.0);
+
+/// The latest from the sensors and the service.
+#[derive(Clone, Debug, Default)]
+pub struct Now {
+    pub sample: Sample,
+    pub fan_rpm: Option<[u16; 2]>,
+    pub gpu: Gpu,
+    pub chassis: Option<[u16; 2]>,
+}
+
+impl Now {
+    pub fn gpu_sample(&self) -> GpuSample {
+        match self.gpu {
+            Gpu::Awake(sample) => sample,
+            _ => GpuSample::default(),
+        }
+    }
+
+    pub fn cpu_heat(&self) -> Heat {
+        Heat::of(self.sample.cpu_temp, CPU_HEAT.0, CPU_HEAT.1)
+    }
+
+    pub fn gpu_heat(&self) -> Heat {
+        Heat::of(self.gpu_sample().temp.map(f32::from), GPU_HEAT.0, GPU_HEAT.1)
+    }
+
+    fn core_mhz(&self) -> Option<u16> {
+        self.sample.cores.iter().filter_map(|c| c.mhz).max()
+    }
+
+    fn battery<T>(&self, f: impl FnOnce(&Battery) -> Option<T>) -> Option<T> {
+        self.sample.battery.as_ref().and_then(f)
+    }
+}
+
+/// How the user likes to read temperatures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Degrees {
+    #[default]
+    Celsius,
+    Fahrenheit,
+}
+
+impl Degrees {
+    pub const ALL: [Degrees; 2] = [Degrees::Celsius, Degrees::Fahrenheit];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Degrees::Celsius => "celsius",
+            Degrees::Fahrenheit => "fahrenheit",
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Degrees::Celsius => "°C",
+            Degrees::Fahrenheit => "°F",
+        }
+    }
+
+    pub fn of(self, celsius: f32) -> f32 {
+        match self {
+            Degrees::Celsius => celsius,
+            Degrees::Fahrenheit => celsius * 1.8 + 32.0,
+        }
+    }
+
+    pub fn show(self, celsius: f32) -> String {
+        format!("{:.0} {}", self.of(celsius), self.unit())
+    }
+}
+
+macro_rules! listed {
+    ($(#[$doc:meta])* $name:ident, $count:ident: $($item:ident),+ $(,)?) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $name { $($item),+ }
+        impl $name { const ALL: &'static [$name] = &[$($name::$item),+]; }
+        const $count: usize = $name::ALL.len();
+    };
+}
+
+listed! {
+    /// Something shown as text that changes with every reading.
+    Value, VALUES:
+    CpuTemp, CpuLoad, CpuClock, CpuWatts,
+    GpuTemp, GpuLoad, GpuClock, GpuWatts, GpuMemory, GpuWattLimit,
+    IgpuTemp, IgpuLoad, IgpuClock,
+    CpuFan, GpuFan,
+    MemoryUsed, MemoryPercent, SwapUsed,
+    DiskRead, DiskWrite, NetDown, NetUp,
+    SsdTemp, WifiTemp, MemoryTemp, DeckTemp, AirTemp,
+    BatteryPercent, BatteryWatts, BatteryVolts, BatteryEnergy,
+}
+
+listed! {
+    /// Something shown as a part of a whole, from 0 to 1.
+    Level, LEVELS:
+    CpuTemp, CpuLoad, GpuTemp, GpuLoad, GpuMemory, IgpuLoad, CpuFan, GpuFan, Memory, Battery,
+}
+
+const GB: f32 = 1024.0 * 1024.0 * 1024.0;
+
+fn or_unknown(value: Option<String>) -> String {
+    value.unwrap_or_else(|| UNKNOWN.to_owned())
+}
+
+fn whole(value: Option<impl Into<f32>>) -> Option<String> {
+    value.map(|v| format!("{:.0}", v.into()))
+}
+
+fn percent(value: Option<f32>) -> Option<String> {
+    whole(value.map(|v| v * 100.0))
+}
+
+fn gigahertz(mhz: Option<u16>) -> Option<String> {
+    mhz.map(|m| format!("{:.1}", f32::from(m) / 1000.0))
+}
+
+/// Watts to one decimal while that says something.
+pub fn watts(value: Option<f32>) -> Option<String> {
+    value.map(|w| if w.abs() < 9.95 { format!("{w:.1}") } else { format!("{w:.0}") })
+}
+
+/// "1.4 MB/s", with as many digits as can be read at a glance.
+pub fn rate(bytes: f32) -> String {
+    let (value, unit) = match bytes {
+        b if b < 1e3 => return format!("{b:.0} B/s"),
+        b if b < 1e6 => (b / 1e3, "kB/s"),
+        b if b < 1e9 => (b / 1e6, "MB/s"),
+        b => (b / 1e9, "GB/s"),
+    };
+    if value < 9.95 { format!("{value:.1} {unit}") } else { format!("{value:.0} {unit}") }
+}
+
+impl Value {
+    fn show(self, now: &Now, degrees: Degrees) -> String {
+        let s = &now.sample;
+        let g = now.gpu_sample();
+        let igpu = s.igpu.unwrap_or_default();
+        let temp = |t: Option<f32>| whole(t.map(|t| degrees.of(t)));
+        let chassis = |i: usize| temp(now.chassis.map(|c| f32::from(c[i])));
+        or_unknown(match self {
+            Value::CpuTemp => temp(s.cpu_temp),
+            Value::CpuLoad => percent(s.cpu_load),
+            Value::CpuClock => gigahertz(now.core_mhz()),
+            Value::CpuWatts => watts(s.package_watts),
+            Value::GpuTemp => temp(g.temp.map(f32::from)),
+            Value::GpuLoad => whole(g.load),
+            Value::GpuClock => gigahertz(g.clock_mhz),
+            Value::GpuWatts => watts(g.watts),
+            Value::GpuWattLimit => watts(g.watt_limit),
+            Value::GpuMemory => g.memory_used_mb.map(|m| format!("{:.1}", m as f32 / 1024.0)),
+            Value::IgpuTemp => temp(igpu.temp),
+            Value::IgpuLoad => percent(igpu.load),
+            Value::IgpuClock => gigahertz(igpu.mhz),
+            Value::CpuFan => now.fan_rpm.map(|f| f[0].to_string()),
+            Value::GpuFan => now.fan_rpm.map(|f| f[1].to_string()),
+            Value::MemoryUsed => s.memory.map(|m| format!("{:.1}", m.used as f32 / GB)),
+            Value::MemoryPercent => percent(Level::Memory.of(now)),
+            Value::SwapUsed => s.memory.map(|m| format!("{:.1}", m.swap_used as f32 / GB)),
+            Value::DiskRead => s.disk.map(|r| rate(r.input as f32)),
+            Value::DiskWrite => s.disk.map(|r| rate(r.output as f32)),
+            Value::NetDown => s.net.map(|r| rate(r.input as f32)),
+            Value::NetUp => s.net.map(|r| rate(r.output as f32)),
+            Value::SsdTemp => temp(s.temperatures.ssd),
+            Value::WifiTemp => temp(s.temperatures.wifi),
+            Value::MemoryTemp => temp(s.temperatures.memory.iter().copied().reduce(f32::max)),
+            Value::DeckTemp => chassis(0),
+            Value::AirTemp => chassis(1),
+            Value::BatteryPercent => now.battery(|b| Some(b.percent.to_string())),
+            Value::BatteryWatts => watts(now.battery(|b| b.watts)),
+            Value::BatteryVolts => now.battery(|b| b.volts).map(|v| format!("{v:.1}")),
+            Value::BatteryEnergy => now.battery(|b| b.energy).map(|e| format!("{e:.1}")),
+        })
+    }
+}
+
+impl Level {
+    fn of(self, now: &Now) -> Option<f32> {
+        let s = &now.sample;
+        let g = now.gpu_sample();
+        let fan = |i: usize| now.fan_rpm.map(|f| f32::from(f[i]) / f32::from(omen_core::RPM_TOP));
+        match self {
+            Level::CpuTemp => s.cpu_temp.map(|t| t / 100.0),
+            Level::CpuLoad => s.cpu_load,
+            Level::GpuTemp => g.temp.map(|t| f32::from(t) / 100.0),
+            Level::GpuLoad => g.load.map(|l| f32::from(l) / 100.0),
+            Level::GpuMemory => {
+                Some(g.memory_used_mb? as f32 / g.memory_total_mb.filter(|&t| t > 0)? as f32)
+            }
+            Level::IgpuLoad => s.igpu.and_then(|i| i.load),
+            Level::CpuFan => fan(0),
+            Level::GpuFan => fan(1),
+            Level::Memory => s.memory.filter(|m| m.total > 0).map(|m| m.used as f32 / m.total as f32),
+            Level::Battery => s.battery.map(|b| f32::from(b.percent) / 100.0),
+        }
+    }
+}
+
+/// Handles that the pages' texts and meters hang on. Setting one redraws just what shows it,
+/// without building the page again, and setting it to what it is does nothing.
+pub struct Readouts {
+    texts: [LiveText; VALUES],
+    levels: [Live<f32>; LEVELS],
+}
+
+impl Default for Readouts {
+    fn default() -> Readouts {
+        Readouts {
+            texts: std::array::from_fn(|_| LiveText::new(UNKNOWN)),
+            levels: std::array::from_fn(|_| Live::new(0.0)),
+        }
+    }
+}
+
+impl Readouts {
+    pub fn refresh(&self, now: &Now, degrees: Degrees) {
+        for &value in Value::ALL {
+            self.texts[value as usize].set(value.show(now, degrees));
+        }
+        for &level in Level::ALL {
+            self.levels[level as usize].set(level.of(now).unwrap_or(0.0).clamp(0.0, 1.0));
+        }
+    }
+
+    pub fn text(&self, value: Value, style: TextStyle) -> El {
+        let live = &self.texts[value as usize];
+        text(live.get().to_string()).live_text_reflow(live).font(style)
+    }
+
+    pub fn level(&self, level: Level) -> &Live<f32> {
+        &self.levels[level as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use omen_hw::{Memory, Rates};
+
+    use super::*;
+
+    fn show(value: Value, now: &Now) -> String {
+        value.show(now, Degrees::Celsius)
+    }
+
+    #[test]
+    fn nothing_known_is_a_dash_and_an_empty_meter() {
+        let now = Now::default();
+        for &v in Value::ALL {
+            assert_eq!(show(v, &now), UNKNOWN, "{v:?}");
+        }
+        assert!(Level::ALL.iter().all(|l| l.of(&now).is_none()));
+    }
+
+    #[test]
+    fn numbers_have_the_digits_a_person_reads() {
+        let mut now = Now { gpu: Gpu::Awake(GpuSample { watts: Some(9.97), ..GpuSample::default() }), ..Now::default() };
+        now.sample.cpu_temp = Some(61.6);
+        now.sample.cpu_load = Some(0.074);
+        now.sample.package_watts = Some(7.24);
+        now.sample.memory = Some(Memory { total: 16 << 30, used: 6 << 30, ..Memory::default() });
+        assert_eq!(show(Value::CpuTemp, &now), "62");
+        assert_eq!(Value::CpuTemp.show(&now, Degrees::Fahrenheit), "143");
+        assert_eq!(show(Value::CpuLoad, &now), "7");
+        assert_eq!(show(Value::CpuWatts, &now), "7.2");
+        assert_eq!(show(Value::GpuWatts, &now), "10");
+        assert_eq!(show(Value::MemoryUsed, &now), "6.0");
+        assert_eq!(Level::Memory.of(&now), Some(0.375));
+    }
+
+    #[test]
+    fn rates_change_their_unit() {
+        let cases = [(0.0, "0 B/s"), (999.4, "999 B/s"), (1_400.0, "1.4 kB/s"), (52_300_000.0, "52 MB/s"), (2.5e9, "2.5 GB/s")];
+        for (bytes, text) in cases {
+            assert_eq!(rate(bytes), text);
+        }
+        let mut now = Now::default();
+        now.sample.net = Some(Rates { input: 1e6, output: 12.0 });
+        assert_eq!((show(Value::NetDown, &now), show(Value::NetUp, &now)), ("1.0 MB/s".into(), "12 B/s".into()));
+    }
+
+    #[test]
+    fn a_sleeping_gpu_has_no_temperature() {
+        let now = Now { gpu: Gpu::Asleep, ..Now::default() };
+        assert_eq!(show(Value::GpuTemp, &now), UNKNOWN);
+        assert_eq!(now.gpu_heat(), Heat::Calm);
+    }
+}

@@ -76,6 +76,8 @@ dependencies = [
 name = "omenhub"
 version = "0.1.0"
 dependencies = [
+ "omen-core",
+ "omen-hw",
  "rune",
  "rune-kit",
  "rune-theme-opencode",
