@@ -40,10 +40,17 @@ without the service, and on the Network page what the kernel answers to the ques
 and `ss` ask it, too. What you change goes to the service, which keeps it and carries it out whether
 the window is open or not.
 
-**The service is the only one that writes.** It listens on `/run/omenhub/omenhub.sock`, which the
-group `wheel` (or `sudo`) may use. A client sends the whole settings; the service checks them, stores
-them in `/var/lib/omenhub/settings`, applies them and tells every client. The settings and the
-messages are lines of text and are described in `crates/omen-core/src/settings.rs` and `wire.rs`.
+**The service is the only one that writes.** It listens on `/run/omenhub/omenhub.sock`. A client sends
+the whole settings; the service checks them, stores them in `/var/lib/omenhub/settings`, applies them
+and tells every client. The settings and the messages are lines of text and are described in
+`crates/omen-core/src/settings.rs` and `wire.rs`.
+
+**Whoever sits at the laptop may use it.** That is the rule Linux desktops have for the brightness of
+the screen and the power modes, too, and it needs no group that some distributions do not have. From
+elsewhere, over SSH for example, the administrators may (groups `wheel` and `sudo`), and whoever is in
+the group `omenhub`. The service asks the kernel who has connected, logind's file about the seat who
+is in front of the screen, and `/etc/group`. Everybody else is told that they may not, and nothing
+more. `crates/omenhubd/src/access.rs` has the rule.
 
 **The module only knows what is safe to ask.** Every value is checked again in the kernel. Speeds
 below 2000 rpm or above what the BIOS names as the fans' top, power limits outside the range that HP
@@ -65,9 +72,9 @@ helpers of one user only the newest is told, so that one press does one thing.
 thing, and omenhub follows whoever did it. What you set for fans, processor and graphics is kept for
 each profile.
 
-**The service has five rights of the administrator.** systemd takes the others from it, and the tests
-run it with these and no more: to give its socket to a group, to start and stop the helper as nobody,
-and to tell a Wi-Fi adapter whether it may sleep, for which Linux wants the right to change the network.
+**The service has four rights of the administrator.** systemd takes the others from it, and the tests
+run it with these and no more: to start and stop the helper as nobody, which takes three, and to tell a
+Wi-Fi adapter whether it may sleep, for which Linux wants the right to change the network.
 It opens no connection and listens to none but its own socket.
 
 ## Network

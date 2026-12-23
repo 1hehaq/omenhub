@@ -1,7 +1,7 @@
 //! The few system calls the standard library does not offer, declared by hand. Constants are
 //! those of Linux on x86-64, the only place this service runs.
 
-use std::ffi::{CString, c_int, c_short, c_uint, c_ulong};
+use std::ffi::{CString, c_int, c_short, c_uint, c_ulong, c_void};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -35,7 +35,6 @@ struct Timespec {
 #[repr(C)]
 struct SigSet([u64; 16]);
 
-/// Who is at the other end of a socket.
 #[repr(C)]
 struct Ucred {
     pid: c_int,
@@ -44,7 +43,7 @@ struct Ucred {
 }
 
 unsafe extern "C" {
-    fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut Ucred, length: *mut c_uint) -> c_int;
+    fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut c_void, length: *mut c_uint) -> c_int;
     fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
     fn pthread_sigmask(how: c_int, set: *const SigSet, old: *mut SigSet) -> c_int;
     fn signalfd(fd: c_int, mask: *const SigSet, flags: c_int) -> c_int;
@@ -111,15 +110,43 @@ pub fn writes_to(path: &Path) -> io::Result<File> {
     if watch >= 0 { Ok(file) } else { Err(io::Error::last_os_error()) }
 }
 
-/// The user whose program opened this connection.
-pub fn user_of(stream: &UnixStream) -> io::Result<u32> {
+/// Who is at the other end of a connection: the user of the program that opened it, and the groups
+/// it ran with.
+#[derive(Debug)]
+pub struct Peer {
+    pub user: u32,
+    pub groups: Vec<u32>,
+}
+
+pub fn peer_of(stream: &UnixStream) -> io::Result<Peer> {
     const SOL_SOCKET: c_int = 1;
     const SO_PEERCRED: c_int = 17;
+    const SO_PEERGROUPS: c_int = 59;
+    const ERANGE: i32 = 34;
+    let ask = |name, value: *mut c_void, length: &mut c_uint| {
+        // SAFETY: both callers below pass as many bytes of their own as `length` says.
+        let got = unsafe { getsockopt(stream.as_raw_fd(), SOL_SOCKET, name, value, length) };
+        if got == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    };
+
     let mut peer = Ucred { pid: 0, uid: 0, gid: 0 };
-    let mut length = size_of::<Ucred>() as c_uint;
-    // SAFETY: `peer` is a ucred of exactly the length given.
-    let got = unsafe { getsockopt(stream.as_raw_fd(), SOL_SOCKET, SO_PEERCRED, &mut peer, &mut length) };
-    if got == 0 { Ok(peer.uid) } else { Err(io::Error::last_os_error()) }
+    ask(SO_PEERCRED, (&raw mut peer).cast(), &mut (size_of::<Ucred>() as c_uint))?;
+    // Enough for nearly everybody. If not, the kernel says how much it takes.
+    let mut others = vec![0u32; 32];
+    loop {
+        let mut length = size_of_val(others.as_slice()) as c_uint;
+        let got = ask(SO_PEERGROUPS, others.as_mut_ptr().cast(), &mut length);
+        let count = length as usize / size_of::<u32>();
+        match got {
+            Err(e) if e.raw_os_error() == Some(ERANGE) && count > others.len() => others.resize(count, 0),
+            Err(e) => return Err(e),
+            Ok(()) => {
+                others.truncate(count);
+                others.push(peer.gid);
+                return Ok(Peer { user: peer.uid, groups: others });
+            }
+        }
+    }
 }
 
 /// How long the machine has slept since it was started.
@@ -231,6 +258,23 @@ mod tests {
         fs::OpenOptions::new().write(true).open(&path).and_then(|mut f| io::Write::write_all(&mut f, b"2")).expect("write");
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("noticed").expect("wait"), 0);
         fs::remove_file(&path).expect("remove");
+    }
+
+    #[test]
+    fn the_other_end_is_known_with_all_its_groups() {
+        let (here, _there) = UnixStream::pair().expect("pair");
+        let peer = peer_of(&here).expect("known");
+        // What the kernel says about this very process, in its own words.
+        let status = fs::read_to_string("/proc/self/status").expect("status");
+        let ids = |name: &str| -> Vec<u32> {
+            let line = status.lines().find_map(|l| l.strip_prefix(name)).expect(name);
+            line.split_whitespace().map(|id| id.parse().expect("a number")).collect()
+        };
+        // Real, effective, saved, and for files.
+        assert_eq!(peer.user, ids("Uid:")[1]);
+        let mut expected = ids("Groups:");
+        expected.push(ids("Gid:")[1]);
+        assert_eq!(peer.groups, expected);
     }
 
     #[test]

@@ -18,7 +18,8 @@ use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, Dialog, 
 pub use lighting::zone_color;
 
 use crate::app::{App, Page, Service};
-use crate::{desktop, icons};
+use crate::desktop::{self, Init};
+use crate::icons;
 use crate::link::Absence;
 use crate::now::Value;
 use crate::theme::{Look, NUMBER, NUMBER_MEDIUM, SECTION};
@@ -58,12 +59,16 @@ fn notices(s: &App, look: &Look) -> Vec<El> {
         let callout = Callout::neutral().title("Watching only");
         let callout = match absence {
             Absence::Missing => callout.description("Nothing can be changed yet, because the omenhub service is not installed."),
-            Absence::Forbidden => {
-                callout.description("Only administrators may change how this laptop runs, and your account is not one of them.")
+            Absence::Forbidden => callout.description(
+                "Only whoever is logged in at the laptop itself, its administrators and the members of the group omenhub may change how it runs.",
+            ),
+            Absence::Stopped => {
+                let words = "Nothing can be changed until the omenhub service runs.";
+                match s.init.and_then(Init::by_hand) {
+                    Some([command, _]) => callout.description(format!("{words} To start it: {command}")),
+                    None => start_service(s, look).into_iter().fold(callout.description(words), Callout::action),
+                }
             }
-            Absence::Stopped => callout
-                .description("Nothing can be changed until the omenhub service runs.")
-                .action(start_service(s, look)),
         };
         notices.push(callout.build(k).key("absent"));
     } else if s.service == Service::Here && !s.status.module {
@@ -102,16 +107,16 @@ fn alert_title(status: &Status) -> &'static str {
     }
 }
 
-/// Asks systemd for the service. The desktop asks for the password.
-fn start_service(s: &App, look: &Look) -> El {
-    Button::new("Start service")
+/// Asks systemd for the service, where there is one. The desktop asks for the password.
+fn start_service(s: &App, look: &Look) -> Option<El> {
+    let start = Button::new("Start service")
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Small)
         .disabled(s.busy)
         .on_press(|s: &mut App| {
             s.run(|| desktop::command("systemctl", &["start", desktop::SERVICE]));
-        })
-        .build(look.k)
+        });
+    (s.init == Some(Init::Systemd)).then(|| start.build(look.k))
 }
 
 pub const PROFILES: [(Profile, &str, &Icon); 3] = [

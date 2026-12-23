@@ -17,15 +17,47 @@ const ENTRY: &str = "omenhub-key.desktop";
 
 pub const SERVICE: &str = "omenhubd.service";
 
-/// Whether the service is on this laptop at all.
-pub fn installed(root: &Path) -> bool {
-    ["usr/lib/systemd/system", "etc/systemd/system"].iter().any(|dir| root.join(dir).join(SERVICE).exists())
+/// What starts the services of this system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Init {
+    Systemd,
+    OpenRc,
+    Runit,
 }
 
-/// Whether the service starts with the laptop, or `None` if there is none.
-pub fn at_boot(root: &Path) -> Option<bool> {
-    let wanted = root.join("etc/systemd/system/multi-user.target.wants").join(SERVICE);
-    installed(root).then(|| wanted.is_symlink())
+impl Init {
+    /// Who has omenhub's service, or `None` if it is not installed.
+    pub fn find(root: &Path) -> Option<Init> {
+        let units = ["usr/lib", "usr/local/lib", "lib", "etc"].map(|dir| root.join(dir).join("systemd/system").join(SERVICE));
+        if units.iter().any(|unit| unit.exists()) {
+            Some(Init::Systemd)
+        } else if root.join("etc/init.d/omenhubd").exists() {
+            Some(Init::OpenRc)
+        } else {
+            root.join("etc/sv/omenhubd").exists().then_some(Init::Runit)
+        }
+    }
+
+    /// Whether the service starts with the laptop. All of them write that down as a link.
+    pub fn at_boot(self, root: &Path) -> bool {
+        let link = match self {
+            Init::Systemd => "etc/systemd/system/multi-user.target.wants/omenhubd.service",
+            Init::OpenRc => "etc/runlevels/default/omenhubd",
+            Init::Runit => "var/service/omenhubd",
+        };
+        root.join(link).is_symlink()
+    }
+
+    /// What to type to start the service, and to have it start with the laptop. `None` where a
+    /// button does it.
+    pub fn by_hand(self) -> Option<[&'static str; 2]> {
+        match self {
+            Init::Systemd => None,
+            Init::OpenRc => Some(["sudo rc-service omenhubd start", "sudo rc-update add omenhubd"]),
+            // Which is the same thing here.
+            Init::Runit => Some(["sudo ln -s /etc/sv/omenhubd /var/service"; 2]),
+        }
+    }
 }
 
 /// Whether the OMEN key opens omenhub from the next login on.
@@ -119,17 +151,26 @@ mod tests {
     }
 
     #[test]
-    fn whether_the_service_starts_with_the_laptop() {
-        let root = Dir::new("boot");
-        assert_eq!(at_boot(&root.0), None, "not installed");
-        for dir in ["usr/lib/systemd/system", "etc/systemd/system/multi-user.target.wants"] {
-            fs::create_dir_all(root.0.join(dir)).expect("create");
+    fn the_service_is_found_wherever_it_was_installed_and_so_is_whether_it_starts_with_the_laptop() {
+        let wants = "etc/systemd/system/multi-user.target.wants/omenhubd.service";
+        for (init, script, link) in [
+            (Init::Systemd, "usr/lib/systemd/system/omenhubd.service", wants),
+            (Init::Systemd, "usr/local/lib/systemd/system/omenhubd.service", wants),
+            (Init::Systemd, "etc/systemd/system/omenhubd.service", wants),
+            (Init::OpenRc, "etc/init.d/omenhubd", "etc/runlevels/default/omenhubd"),
+            (Init::Runit, "etc/sv/omenhubd/run", "var/service/omenhubd"),
+        ] {
+            let root = Dir::new("boot");
+            assert_eq!(Init::find(&root.0), None, "not installed");
+            for path in [script, link] {
+                fs::create_dir_all(root.0.join(path).parent().expect("a folder")).expect("create");
+            }
+            fs::write(root.0.join(script), "").expect("write");
+            assert_eq!(Init::find(&root.0), Some(init), "{script}");
+            assert!(!init.at_boot(&root.0), "{script}");
+            // A link that is right on the laptop, not in this directory.
+            std::os::unix::fs::symlink(Path::new("/").join(script), root.0.join(link)).expect("link");
+            assert!(init.at_boot(&root.0), "{script}");
         }
-        fs::write(root.0.join("usr/lib/systemd/system/omenhubd.service"), "").expect("write");
-        assert_eq!(at_boot(&root.0), Some(false));
-        // As systemctl makes it: a link that is right on the laptop, not in this directory.
-        let link = root.0.join("etc/systemd/system/multi-user.target.wants/omenhubd.service");
-        std::os::unix::fs::symlink("/usr/lib/systemd/system/omenhubd.service", link).expect("link");
-        assert_eq!(at_boot(&root.0), Some(true));
     }
 }

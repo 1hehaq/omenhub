@@ -12,18 +12,18 @@ version = "0.2.192"
 
 [[package]]
 name = "omen-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "omen-hw"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "omen-core",
 ]
 
 [[package]]
 name = "omenhub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "omen-core",
  "omen-hw",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "omenhubd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "omen-core",
  "omen-hw",

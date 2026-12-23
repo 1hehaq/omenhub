@@ -1,0 +1,24 @@
+name: Something is wrong
+description: omenhub does not do what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Settings → About → Copy details, and paste it here. It has no serial numbers. If the window does not open, the output of omenctl.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: What the service and the module say
+      description: The output of journalctl -b -u omenhubd -u omenhub-module. If the module could not be built, /var/lib/omenhub-module/build.log, too. Please no dumps of the firmware, which can hold your Windows licence key.
+      render: text

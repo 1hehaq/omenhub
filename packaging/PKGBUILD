@@ -1,42 +1,40 @@
+# Maintainer: haq (@1hehaq)
 # Builds the package from this checkout: cd packaging && makepkg -si
 pkgname=omenhub
-pkgver=0.1.0
-pkgrel=2
+pkgver=0.2.0
+pkgrel=1
 pkgdesc="Control panel for HP OMEN and Victus laptops: fans, lighting, power, graphics"
+url="https://github.com/1hehaq/omenhub"
 arch=(x86_64)
 license=(MIT GPL-2.0-only)
-depends=(fontconfig gcc-libs glibc libxkbcommon systemd vulkan-icd-loader wayland)
+depends=(fontconfig gcc-libs glibc libx11 libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland)
 makedepends=(cargo)
 optdepends=(
   'gcc: build the kernel module, which most controls need'
   'make: build the kernel module, which most controls need'
-  'linux-headers: build the kernel module for the linux kernel'
+  'linux-headers: build the kernel module for the linux kernel; other kernels have their own'
+  'openssl: sign the kernel module for Secure Boot'
   'nvidia-utils: temperature, load and power of the NVIDIA chip'
+  'vulkan-driver: draw the window'
 )
 install=omenhub.install
 # The programs are built without debug symbols, so there is nothing to split off.
 options=(!debug)
 
-# Goes to the checkout, and keeps the path of your home folder out of the programs.
-_top() {
-  cd "$startdir/.."
-  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-}
-
 build() {
-  _top
+  cd "$startdir/.."
   cargo build --release --locked --offline
 }
 
 # What touches the laptop. The window's tests would need all of it compiled a second time, and are
 # part of "make check".
 check() {
-  _top
+  cd "$startdir/.."
   cargo test --release --locked --offline -p omen-core -p omen-hw -p omenhubd
   packaging/test-load-module
 }
 
 package() {
-  _top
-  make DESTDIR="$pkgdir" install
+  cd "$startdir/.."
+  make install DESTDIR="$pkgdir" PREFIX=/usr LIBEXEC=/usr/lib/omenhub INIT=systemd BUILT=target/release
 }

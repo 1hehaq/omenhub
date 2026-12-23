@@ -10,7 +10,7 @@ const NVIDIA: &str = "0x10de";
 const AMD: &str = "0x1002";
 
 /// Where distributions keep the names of all PCI devices, if they have them.
-const NAMES: [&str; 2] = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"];
+const NAMES: [&str; 3] = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"];
 
 /// Whether the display device behind this directory is a chip of its own.
 pub(crate) fn is_discrete(device: &Path) -> bool {

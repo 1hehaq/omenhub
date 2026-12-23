@@ -1,0 +1,31 @@
+#!/sbin/openrc-run
+# omenhub's service on systems that start with OpenRC.
+#   now:                           rc-service omenhubd start
+#   at every start of the laptop:  rc-update add omenhubd
+
+description="Fans, lighting and power of HP OMEN laptops (omenhub)"
+supervisor=supervise-daemon
+command=/usr/bin/omenhubd
+respawn_delay=2
+respawn_max=5
+respawn_period=600
+output_logger="logger -t omenhubd"
+error_logger="logger -t omenhubd"
+
+depend() {
+	after modules udev
+}
+
+start_pre() {
+	# Start the laptop with omenhub=off on the kernel command line to leave everything out.
+	if grep -qw omenhub=off /proc/cmdline; then
+		eerror "omenhub=off is on the kernel command line"
+		return 1
+	fi
+	/usr/lib/omenhub/load-module
+}
+
+# The firmware gets the fans back, also from a service that could not do that itself.
+stop_post() {
+	/usr/bin/omenhubd --release
+}

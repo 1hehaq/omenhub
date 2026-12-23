@@ -1,6 +1,6 @@
-#!/bin/bash
+#!/bin/sh
 # Builds omenhub's kernel module for the running kernel, unless that was done before, and loads
-# it. omenhub-module.service runs this before the omenhub service starts.
+# it. The omenhub service is started after this.
 #
 # omenhub works without the module, with less to control. So nothing here fails the start: when
 # something is in the way, it is written to a note that the app shows.
@@ -8,92 +8,182 @@
 # A module that brings the laptop down must not do so at every start. Before loading, a mark is
 # put on the disk, and it is taken away once the laptop has run for a minute. If it is still
 # there at the next start, the same module is not loaded for the same kernel again.
-set -o pipefail
 
 source=${OMENHUB_SOURCE:-/usr/src/omenhub}
 state=${STATE_DIRECTORY:-/var/lib/omenhub-module}
-note=${RUNTIME_DIRECTORY:-/run/omenhub-module}/note
-kernels=${OMENHUB_KERNELS:-/usr/lib/modules}
+run=${RUNTIME_DIRECTORY:-/run/omenhub-module}
+kernels=${OMENHUB_KERNELS:-/lib/modules}
 loaded=${OMENHUB_LOADED:-/sys/module/omenhub}
+cmdline=${OMENHUB_CMDLINE:-/proc/cmdline}
+system=${OMENHUB_OS:-/etc/os-release}
+root=${OMENHUB_ROOT:-}
 proof=${OMENHUB_PROOF:-60}
 
 kernel=$(uname -r)
 headers=$kernels/$kernel/build
 mark=$state/loading
+note=$run/note
+# Only files that end like this are modules to the commands that load them.
+signed=$state/signed.ko
+
+ready() {
+  [ -z "$NOTIFY_SOCKET" ] || systemd-notify --ready
+}
 
 leave_out() {
   printf '%s\n' "$*" >"$note"
   echo "Not loaded: $*" >&2
-  systemd-notify --ready
+  ready
   exit 0
+}
+
+# What the package with the headers of this kernel is called here, if that is known.
+headers_package() {
+  # Every distribution says what it is and what it comes from.
+  case " $(. "$system" 2>/dev/null; echo "$ID $ID_LIKE") " in
+    *" arch "*) echo "$(cat "$kernels/$kernel/pkgbase" 2>/dev/null || echo linux)-headers" ;;
+    *" debian "*) echo "linux-headers-$kernel" ;;
+    *" fedora "*) echo "kernel-devel-$kernel" ;;
+    *" suse "*) echo "kernel-${kernel##*-}-devel" ;;
+    *" void "*) echo "linux${kernel%.*}-headers" ;;
+    *" alpine "*) echo "linux-${kernel##*-}-dev" ;;
+  esac
 }
 
 # Leaves the module at $module, and only a whole one.
 build() {
-  local work result compiler=()
-  grep -qs '^CONFIG_CC_IS_CLANG=y' "$headers/.config" && compiler=(LLVM=1)
   work=$(mktemp -d) || return
-  cp "$source"/{omenhub.c,Makefile} "$work" &&
-    make -C "$work" KERNEL="$kernel" KDIR="$headers" "${compiler[@]}" &&
+  cp "$source/omenhub.c" "$source/Makefile" "$work" &&
+    make -C "$work" KERNEL="$kernel" KDIR="$headers" $llvm &&
     cp "$work/omenhub.ko" "$module.new"
   result=$?
   rm -rf "${work:?}"
-  ((result == 0)) || return "$result"
-  mv "$module.new" "$module"
+  [ "$result" = 0 ] && mv "$module.new" "$module"
 }
 
 # Removes the modules of kernels and versions that are gone.
 tidy() {
-  local old
   for old in "${state:?}"/*.ko; do
-    kernel=${old##*/} kernel=${kernel%-*}
-    [[ $old == *"-$version.ko" && -d $kernels/$kernel ]] || rm -f "$old"
+    its_kernel=${old##*/} its_kernel=${its_kernel%-*}
+    case $old in
+      *"-$version.ko") [ -d "$kernels/$its_kernel" ] && continue ;;
+    esac
+    rm -f "$old"
   done
 }
 
-rm -f "$note"
-version=$(cat "$source"/{omenhub.c,Makefile} | sha256sum) || leave_out "Its source is missing from $source."
-version=${version:0:16}
+# Keeps what went wrong in $why.
+load() {
+  why=$(insmod "$1" 2>&1)
+}
+wants_signature() {
+  case $why in
+    *"Key was rejected"* | *"not permitted"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# try <private key> <certificate>: loads the module signed with it, and keeps it that way if that works.
+try() {
+  [ -r "$1" ] && [ -r "$2" ] || return
+  cp "$module" "$signed" && "$headers/scripts/sign-file" sha256 "$1" "$2" "$signed" >&2 &&
+    load "$signed" && mv "$signed" "$module"
+}
+
+# With Secure Boot the kernel only takes modules that are signed with a key the laptop knows. Ubuntu
+# and Debian, DKMS and Fedora's akmods make one for modules that are built at home. If none of
+# theirs is there, omenhub makes its own, which is good for modules only, and a person has to tell
+# the laptop to trust it.
+load_signed() {
+  [ -x "$headers/scripts/sign-file" ] || return
+  try "$root/var/lib/shim-signed/mok/MOK.priv" "$root/var/lib/shim-signed/mok/MOK.der" && return
+  try "$root/var/lib/dkms/mok.key" "$root/var/lib/dkms/mok.pub" && return
+  try "$root/etc/pki/akmods/private/private_key.priv" "$root/etc/pki/akmods/certs/public_key.der" && return
+  if ! [ -s "$state/omenhub.key" ] || ! [ -s "$state/omenhub.der" ]; then
+    (umask 077 && openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 36500 \
+      -subj "/CN=omenhub kernel module/" -addext "extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2" \
+      -keyout "$state/omenhub.key" -outform DER -out "$state/omenhub.der") >"$state/key.log" 2>&1 || {
+      rm -f "$state/omenhub.key" "$state/omenhub.der"
+      return 1
+    }
+  fi
+  try "$state/omenhub.key" "$state/omenhub.der"
+}
+
+# Waits until the module has proved itself. Switching the laptop off meanwhile is no crash.
+prove() {
+  trap 'rm -f "$mark"; exit 0' TERM INT
+  sleep "$proof" &
+  wait $!
+  rm -f "$mark"
+}
+
+# ---- and now ----
+
+# systemd has made both, others have not.
+mkdir -p "$state" "$run"
+rm -f "$note" "$signed" "$state"/*.new
+case " $(cat "$cmdline" 2>/dev/null) " in
+  *" omenhub=off "*) leave_out "This start of the laptop has omenhub=off on the kernel command line." ;;
+esac
+
+[ -r "$source/omenhub.c" ] && [ -r "$source/Makefile" ] || leave_out "Its source is missing from $source."
+version=$(cat "$source/omenhub.c" "$source/Makefile" | sha256sum | cut -c 1-16)
 name=$kernel-$version
 module=$state/$name.ko
 
-if [[ $(cat "$mark" 2>/dev/null) == "$name" ]]; then
+if [ "$(cat "$mark" 2>/dev/null)" = "$name" ]; then
   leave_out "The laptop went down within a minute after loading it the last time." \
     "To try again, delete $mark and restart."
 fi
 
-if [[ ! -s $module ]]; then
-  [[ -e $headers/Makefile ]] || leave_out "The headers of the kernel $kernel are not installed."
-  build &>"$state/build.log" ||
+if ! [ -s "$module" ]; then
+  if ! [ -e "$headers/Makefile" ]; then
+    package=$(headers_package)
+    leave_out "The headers of the kernel $kernel are not installed. Install ${package:+the package }${package:-them} and restart."
+  fi
+  llvm= compiler=gcc tools="gcc and make"
+  if grep -qs '^CONFIG_CC_IS_CLANG=y' "$headers/.config"; then
+    llvm=LLVM=1 compiler=clang tools="clang, lld and make"
+  fi
+  command -v make >/dev/null && command -v $compiler >/dev/null ||
+    leave_out "It has to be built on this laptop, which takes $tools. Install them and restart."
+  build >"$state/build.log" 2>&1 ||
     leave_out "It could not be built for the kernel $kernel. $state/build.log says why."
-  (tidy)
+  tidy
 fi
 
-if [[ -d $loaded ]]; then
-  if [[ $(cat "$loaded/srcversion" 2>/dev/null) == "$(modinfo -F srcversion "$module")" ]]; then
-    systemd-notify --ready
+if [ -d "$loaded" ]; then
+  if [ "$(cat "$loaded/srcversion" 2>/dev/null)" = "$(modinfo -F srcversion "$module")" ]; then
+    ready
     exit 0
   fi
   rmmod omenhub || leave_out "An older version is in use and cannot be replaced before a restart."
 fi
 
-if ! { echo "$name" >"$mark" && sync "$mark" "$state"; }; then
-  rm -f "$mark"
+if ! { echo "$name" >"$mark" && sync "$mark" "$state"; } 2>/dev/null; then
+  rm -f "$mark" 2>/dev/null
   leave_out "The mark that keeps a crash from repeating could not be written to $state."
 fi
 trap 'rm -f "$mark"; exit 0' TERM INT
 modprobe -q wmi
-if ! why=$(insmod "$module" 2>&1); then
-  rm -f "$mark"
+if ! load "$module" && ! { wants_signature && load_signed; }; then
+  rm -f "$mark" "$signed"
   case $why in
     *"No such device"*) leave_out "This is not an HP OMEN or Victus laptop." ;;
-    *"Key was rejected"* | *"not permitted"*) leave_out "Secure Boot only lets signed modules in, and this one is not signed." ;;
-    *) leave_out "The kernel refused it: ${why##*: }." ;;
   esac
+  wants_signature || leave_out "The kernel refused it: ${why##*: }."
+  [ -s "$state/omenhub.der" ] || leave_out "Secure Boot only lets signed modules in, and this one could not be signed."
+  leave_out "Secure Boot only lets modules in that are signed with a key this laptop knows. omenhub has made one." \
+    "To make it known, run \"sudo mokutil --import $state/omenhub.der\" and choose a password, restart," \
+    "pick \"Enroll MOK\" on the blue screen, and type the password again."
 fi
-systemd-notify --ready
+ready
 echo "Loaded for the kernel $kernel."
 
-sleep "$proof" &
-wait $!
-rm -f "$mark"
+# systemd waits for this. Where nobody does, it goes on in the background.
+if [ -n "$NOTIFY_SOCKET" ]; then
+  prove
+else
+  prove </dev/null >/dev/null 2>&1 &
+fi

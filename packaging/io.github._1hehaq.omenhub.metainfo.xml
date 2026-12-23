@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github._1hehaq.omenhub</id>
+  <name>omenhub</name>
+  <summary>Control panel for HP OMEN and Victus laptops</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND GPL-2.0-only</project_license>
+  <developer id="io.github._1hehaq">
+    <name>haq</name>
+  </developer>
+  <description>
+    <p>
+      omenhub does on Linux what OMEN Gaming Hub does on Windows. It shows what the laptop does, live
+      and from its own sensors, and controls it through a kernel module of its own.
+    </p>
+    <ul>
+      <li>Performance modes, in step with the keys of the laptop and the menu of the desktop</li>
+      <li>Fans: automatic, by a curve, by hand, or at full speed</li>
+      <li>Keyboard lighting with four zones and moving effects</li>
+      <li>Power limits, a charge limit, and the graphics switch</li>
+      <li>Refresh rates, and what your network connection does</li>
+    </ul>
+    <p>It is not made, supported or approved by HP.</p>
+  </description>
+  <launchable type="desktop-id">omenhub.desktop</launchable>
+  <url type="homepage">https://github.com/1hehaq/omenhub</url>
+  <url type="bugtracker">https://github.com/1hehaq/omenhub/issues</url>
+  <url type="vcs-browser">https://github.com/1hehaq/omenhub</url>
+  <provides>
+    <binary>omenhub</binary>
+    <binary>omenctl</binary>
+  </provides>
+  <categories>
+    <category>System</category>
+    <category>Monitor</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.0" date="2026-12-24"/>
+  </releases>
+</component>

@@ -4,10 +4,12 @@ members = ["crates/omen-core", "crates/omen-hw", "crates/omenhub", "crates/omenh
 exclude = ["rune"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
+authors = ["haq (@1hehaq)"]
+repository = "https://github.com/1hehaq/omenhub"
 
 # Rune draws the window. Its parts lie in `rune/`, so nothing has to be downloaded for a build. They
 # are of the revision OpenCode Desktop ships. A feature that is not listed here is not in that copy:

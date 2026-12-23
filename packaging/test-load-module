@@ -1,8 +1,9 @@
-#!/bin/bash
+#!/bin/sh
 # Runs load-module with the commands that touch the system replaced by recorders. Changes nothing
-# outside a temporary directory.
+# outside a temporary directory. SHELL_UNDER_TEST can name another shell than sh.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
+shell=${SHELL_UNDER_TEST:-sh}
 top=$(mktemp -d)
 trap 'rm -rf "${top:?}"' EXIT
 failed=0
@@ -11,23 +12,27 @@ failed=0
 
 fresh() {
   rm -rf "${top:?}"/*
-  mkdir -p "$top"/{bin,source,state,run,kernels/6.1-test/build}
+  mkdir -p "$top/bin" "$top/source" "$top/state" "$top/run" "$top/root" "$top/kernels/6.1-test/build/scripts"
   echo "a module" >"$top/source/omenhub.c"
   echo "a makefile" >"$top/source/Makefile"
   touch "$top/kernels/6.1-test/build/Makefile"
+  echo 'ID=somebody' >"$top/os-release"
+  : >"$top/cmdline"
   stand_in uname 'echo 6.1-test'
-  stand_in make 'while (($#)); do [[ $1 == -C ]] && cp "$2/omenhub.c" "$2/omenhub.ko"; shift; done'
-  stand_in modinfo 'cat "${!#}"'
+  stand_in gcc ''
+  stand_in make 'while [ $# -gt 0 ]; do [ "$1" = -C ] && cp "$2/omenhub.c" "$2/omenhub.ko"; shift; done'
+  stand_in modinfo 'cat "$3"'
   stand_in insmod 'mkdir "$OMENHUB_LOADED"; cp "$1" "$OMENHUB_LOADED/srcversion"'
   stand_in rmmod 'rm -r "${OMENHUB_LOADED:?}"'
   stand_in modprobe ''
   stand_in sync ''
   stand_in systemd-notify ''
+  stand_in openssl 'while [ $# -gt 0 ]; do case $1 in -keyout | -out) echo own >"$2" ;; esac; shift; done'
 }
 
 # stand_in <name> <script>: replaces a command, and writes down when it is called
 stand_in() {
-  printf '#!/bin/bash\necho "%s $*" >>"%s/calls"\n%s\n' "$1" "$top" "$2" >"$top/bin/$1"
+  printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n%s\n' "$1" "$top" "$2" >"$top/bin/$1"
   chmod +x "$top/bin/$1"
 }
 
@@ -35,19 +40,20 @@ stand_in() {
 run() {
   : >"$top/calls"
   exec env PATH="$top/bin:$PATH" OMENHUB_SOURCE="$top/source" OMENHUB_KERNELS="$top/kernels" \
-    OMENHUB_LOADED="$top/loaded" OMENHUB_PROOF="${1:-0}" STATE_DIRECTORY="$top/state" \
-    RUNTIME_DIRECTORY="$top/run" "$here/load-module" &>"$top/output"
+    OMENHUB_LOADED="$top/loaded" OMENHUB_PROOF="${1:-0}" OMENHUB_ROOT="$top/root" OMENHUB_OS="$top/os-release" \
+    OMENHUB_CMDLINE="$top/cmdline" STATE_DIRECTORY="$top/state" RUNTIME_DIRECTORY="$top/run" \
+    NOTIFY_SOCKET="${socket-there}" $shell "$here/load-module" >"$top/output" 2>&1
 }
 restart() {
   rm -rf "${top:?}/loaded"
-  (run)
+  (run "$@")
 }
 
 called() { grep -q "^$1" "$top/calls"; }
-notes() { grep -qs "$1" "$top/run/note"; }
+notes() { grep -qs -- "$1" "$top/run/note"; }
 not() { ! "$@"; }
 is() {
-  local what=$1
+  what=$1
   shift
   if "$@"; then
     echo "ok: $what"
@@ -56,6 +62,14 @@ is() {
     sed 's/^/    /' "$top/output"
     failed=1
   fi
+}
+# soon <condition>: waits for it, five seconds at the most
+soon() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+    "$@" && return
+    sleep 0.2
+  done
+  return 1
 }
 
 # ---- what it must do ----
@@ -78,7 +92,7 @@ touch "$top/kernels/6.2-test/build/Makefile"
 stand_in uname 'echo 6.2-test'
 restart
 is "a second kernel gets its own" called make
-is "next to that of the first" test "$(find "$top/state" -name '6.[12]-test-*.ko' | wc -l)" = 2
+is "next to that of the first" test "$(find "$top/state" -name '6.[12]-test-*.ko' | wc -l)" -eq 2
 stand_in uname 'echo 6.1-test'
 restart
 is "so that changing between them builds nothing" not called make
@@ -92,7 +106,7 @@ is "nothing old is kept" test "$(cd "$top/state" && ls -- *.ko | sed 's/-[0-9a-f
 
 fresh
 run 30 &
-for _ in {1..50}; do called systemd-notify && break || sleep 0.05; done
+soon called systemd-notify
 is "the mark is there while it proves itself" test -s "$top/state/loading"
 mark=$(cat "$top/state/loading")
 kill -TERM $! && wait $!
@@ -115,11 +129,6 @@ is "but nothing is loaded without one" not called insmod
 is "and that is noted" notes "could not be written"
 
 fresh
-rm "$top/kernels/6.1-test/build/Makefile"
-is "missing headers do not fail the start" restart
-is "but are noted" notes "headers of the kernel 6.1-test"
-
-fresh
 rm "$top/source/omenhub.c"
 is "a missing source does not fail the start" restart
 is "but is noted" notes "source is missing"
@@ -132,12 +141,115 @@ is "with a log" grep -q "error: no" "$top/state/build.log"
 is "and nothing is loaded" not called insmod
 
 fresh
-stand_in insmod 'echo "insmod: ERROR: could not insert module x: Key was rejected by service" >&2; exit 1'
-restart
-is "Secure Boot is recognised" notes "Secure Boot"
-is "a refusal is not a crash" not test -e "$top/state/loading"
 stand_in insmod 'echo "insmod: ERROR: could not insert module x: No such device" >&2; exit 1'
 restart
-is "so is another maker's laptop" notes "not an HP OMEN or Victus"
+is "another maker's laptop is recognised" notes "not an HP OMEN or Victus"
+is "a refusal is not a crash" not test -e "$top/state/loading"
+
+# ---- without systemd ----
+
+fresh
+socket=
+(run 1)
+is "without systemd nobody is told" not called systemd-notify
+is "and the start does not wait for the proof" test -s "$top/state/loading"
+is "which goes on by itself" soon not test -e "$top/state/loading"
+fresh
+echo "quiet omenhub=off splash" >"$top/cmdline"
+restart
+is "omenhub=off is heard without systemd, too" not called insmod
+unset socket
+
+# ---- what is missing, in the words of the distribution ----
+
+# asks_for <package> <kernel> <os-release>
+asks_for() {
+  fresh
+  rm -r "$top/kernels/6.1-test"
+  mkdir -p "$top/kernels/$2"
+  echo linux-flavour >"$top/kernels/$2/pkgbase"
+  printf '%b' "$3" >"$top/os-release"
+  stand_in uname "echo $2"
+  restart
+  is "missing headers are asked for by name: $1" notes "Install the package $1 and restart"
+}
+asks_for linux-flavour-headers 7.3.6-arch1-2 'ID=arch\n'
+asks_for linux-flavour-headers 6.12.4-1 'ID="manjaro"\nID_LIKE=arch\n'
+asks_for linux-headers-6.1.0-28-amd64 6.1.0-28-amd64 'ID=debian\n'
+asks_for linux-headers-6.8.0-51-generic 6.8.0-51-generic 'ID=linuxmint\nID_LIKE="ubuntu debian"\n'
+asks_for kernel-devel-6.12.4-200.fc41.x86_64 6.12.4-200.fc41.x86_64 'ID=fedora\n'
+asks_for kernel-devel-6.11.9-303.bazzite.fc41.x86_64 6.11.9-303.bazzite.fc41.x86_64 'ID=bazzite\nID_LIKE="fedora"\n'
+asks_for kernel-default-devel 6.11.8-1-default 'ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n'
+asks_for linux6.12-headers 6.12.5_1 'ID="void"\n'
+asks_for linux-lts-dev 6.12.8-0-lts 'ID=alpine\n'
+
+fresh
+rm "$top/kernels/6.1-test/build/Makefile"
+is "missing headers do not fail the start" restart
+is "but are noted where nobody knows the package" notes "headers of the kernel 6.1-test are not installed. Install them and restart"
+
+fresh
+rm "$top/bin/make"
+mkdir "$top/few"
+for tool in sh env cat cut mkdir rm mv cp grep sed sha256sum mktemp sleep ls; do ln -s "$(command -v $tool)" "$top/few/$tool"; done
+(PATH=$top/few && restart)
+is "missing tools are asked for" notes "gcc and make"
+
+# ---- Secure Boot ----
+
+# Like a kernel that only takes what is signed with the key in $top/trusted. A signature is the name
+# of the key at the end of the file.
+locked() {
+  fresh
+  stand_in insmod 'case $1 in *.ko) ;; *) echo "insmod: ERROR: no such module" >&2; exit 1 ;; esac
+    [ "$(tail -n 1 "$1")" = "signed $(cat "'"$top"'/trusted" 2>/dev/null)" ] ||
+    { echo "insmod: ERROR: could not insert module x: Key was rejected by service" >&2; exit 1; }
+    mkdir "$OMENHUB_LOADED"; cp "$1" "$OMENHUB_LOADED/srcversion"'
+  sign=$top/kernels/6.1-test/build/scripts/sign-file
+  printf '#!/bin/sh\necho "sign-file $*" >>"%s/calls"\necho "signed $(cat "$2")" >>"$4"\n' "$top" >"$sign"
+  chmod +x "$sign"
+}
+# key <name> <folder> <private> <public>
+key() {
+  mkdir -p "$top/root/$2"
+  echo "$1" >"$top/root/$2/$3"
+  echo "$1" >"$top/root/$2/$4"
+}
+
+locked
+key ubuntu var/lib/shim-signed/mok MOK.priv MOK.der
+key dkms var/lib/dkms mok.key mok.pub
+echo dkms >"$top/trusted"
+restart
+is "a key that the laptop trusts already is found" test -d "$top/loaded"
+is "and none is made" not called openssl
+is "all is well then" not test -e "$top/run/note"
+restart
+is "and the signed module is kept" not called sign-file
+
+locked
+key fedora etc/pki/akmods/private private_key.priv ../certs/public_key.der 2>/dev/null
+mkdir -p "$top/root/etc/pki/akmods/certs"
+echo fedora >"$top/root/etc/pki/akmods/certs/public_key.der"
+echo fedora >"$top/trusted"
+restart
+is "Fedora's is, too" test -d "$top/loaded"
+
+locked
+restart
+is "without one, omenhub makes its own" called openssl
+is "which only root can read" test "$(stat -c %a "$top/state/omenhub.key")" = 600
+is "and says how the laptop gets to know it" notes "sudo mokutil --import $top/state/omenhub.der"
+is "a refusal is no crash" not test -e "$top/state/loading"
+restart
+is "the key is made once" not called openssl
+echo own >"$top/trusted"
+restart
+is "and works once it is known" test -d "$top/loaded"
+
+locked
+rm "$top/kernels/6.1-test/build/scripts/sign-file"
+restart
+is "where nothing can be signed, that is noted" notes "Secure Boot only lets signed modules in"
 
 exit $failed

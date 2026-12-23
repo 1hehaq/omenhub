@@ -22,6 +22,7 @@ pub mod sample {
 
     use super::{App, Scene};
     use crate::app::{Ask, Page, Service};
+    use crate::desktop::Init;
     use crate::link::Absence;
     use crate::now::Now;
     use crate::screens::{Displays, Mode, Monitor, Screens, Way};
@@ -260,7 +261,8 @@ pub mod sample {
         s.accent = Some(Rgb::new(0xf3, 0x8d, 0x70));
         s.pick_zone(None);
         s.has_key = true;
-        s.at_boot = Some(true);
+        s.init = Some(Init::Systemd);
+        s.at_boot = true;
         let output = |name: &str, model: &str| {
             Output { name: name.into(), gpu: Maker::Amd, discrete: false, model: Some(model.into()), size: Some((1920, 1080)) }
         };

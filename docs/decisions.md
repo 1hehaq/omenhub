@@ -50,6 +50,8 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | It is built at the first start of each kernel by a script of its own, not by DKMS | nothing more to install, and the script can leave out a module that crashed | without the kernel's headers there is no module, and the window says so |
 | A mark lies on the disk during the first minute after loading. If the next start finds it, the module stays out. If the mark cannot be written, too | a crash must not repeat at every start | a power cut in that minute leaves the module out until the mark is deleted |
 | The script may compile and load this one module and nothing else | it runs as root | if a future kernel needs more for that, most controls are missing until its rights are widened |
+| It is signed with a key that is on the laptop already, or with one of its own that a person has to make known | with Secure Boot nothing else is loaded, and only a person in front of the laptop can add a key. The key is good for modules only | whoever becomes root could sign a module with it. The keys of DKMS and akmods have the same weakness |
+| It names the package with the kernel's headers for seven families of distributions, and asks in general words elsewhere | that package is what most often is missing, and it has another name everywhere | a wrong name, where a distribution has changed it |
 | `omenhub=off` on the kernel command line leaves out module and service | a way out that works before anything runs | – |
 | It is not unloaded at shutdown | it gives the fans back in its own shutdown step | – |
 
@@ -83,6 +85,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | The delay is measured to the router and no further | omenhub asks no server on the internet for anything | a slow line behind the router does not show in it |
 | Programs are counted for TCP only, and the page says so | Linux keeps no account of UDP that a program without rights could read | calls and games are in "Everything else" |
 | The service sets Wi-Fi power saving again whenever it looks | NetworkManager sets its own value with each new connection | up to 25 seconds in which it is as the system had it |
+| Whoever sits at the laptop may use the service, read from logind's file about the seat. From elsewhere only administrators and the group `omenhub` | desktops treat brightness and power modes the same way, and on some distributions a normal user is in no group of administrators | logind says that its file is private. If it changes, only the groups count until omenhub follows |
 | The service has the right to change the network, for this one switch | Linux asks for it even to keep an adapter awake | who takes over the service could do that, too. It has no other way in than its socket |
 
 ## Other models
@@ -103,7 +106,6 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 |---|---|---|
 | Rune lies in `rune/` as a copy, Cargo does not download it | a build needs no network, and nobody's server or account can break it. Only what the compiler reads is there, a quarter of the whole | the repository is 14 MB larger, and a newer Rune comes only when somebody brings it |
 | Not one source file of that copy was changed, but every `Cargo.toml` in it is written by the tool that makes it | whoever compares it with the original finds no difference. The original manifests name hundreds of crates that omenhub does not use, and Cargo would want to see them all | a change in Rune that we need has to be made in Rune |
-| The package does not name the home folder it was built in. A plain `cargo build` does | only packages are passed on | a program copied by hand still has it |
 | The package tests what touches the laptop. The window's tests are in `make check` | they would need everything compiled a second time | a broken window would be found later |
 | Rune is optimised a little for the tests, too | they take 6 seconds instead of 30 | the first build of the tests takes some minutes |
 | The code is laid out by hand, there is no `rustfmt.toml` | wide lines, short functions | `cargo fmt` rewrites everything, so do not run it |

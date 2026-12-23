@@ -14,7 +14,7 @@ use omen_core::{Settings, Status};
 
 use crate::notify::Notifier;
 use crate::service::{Change, Service};
-use crate::sys;
+use crate::sys::{self, Peer};
 
 /// More than any desktop has panels and widgets.
 const MAX_CLIENTS: usize = 32;
@@ -28,7 +28,8 @@ const READER_STACK: usize = 128 * 1024;
 /// Something the service has to react to.
 #[derive(Debug)]
 pub enum Event {
-    Joined(UnixStream),
+    /// A program of this user has connected.
+    Joined(UnixStream, u32),
     Said(u64, Result<Request, String>),
     Left(u64),
     Changed(Change),
@@ -77,12 +78,18 @@ pub fn queue() -> (SyncSender<Event>, Receiver<Event>) {
     sync_channel(64)
 }
 
-/// Lets clients in. Runs on its own thread until the process ends.
-pub fn accept(listener: UnixListener, events: SyncSender<Event>) {
+/// Lets clients in, if they may. Runs on its own thread until the process ends.
+pub fn accept(listener: UnixListener, events: SyncSender<Event>, may_enter: impl Fn(&Peer) -> bool) {
     for stream in listener.incoming() {
         match stream {
-            Ok(stream) => {
-                if events.send(Event::Joined(stream)).is_err() {
+            Ok(mut stream) => {
+                let Ok(peer) = sys::peer_of(&stream) else { continue };
+                if !may_enter(&peer) {
+                    // This fits into the connection's empty buffer, so nobody can make it wait.
+                    let _ = Report::Forbidden.write(&mut stream);
+                    continue;
+                }
+                if events.send(Event::Joined(stream, peer.user)).is_err() {
                     return;
                 }
             }
@@ -118,10 +125,10 @@ pub fn run(service: &mut Service, queue: &Receiver<Event>, events: &SyncSender<E
         };
         while let Some(this) = event {
             match this {
-                Event::Joined(stream) => {
+                Event::Joined(stream, user) => {
                     if Arc::strong_count(&places) <= 2 * MAX_CLIENTS {
                         next_id += 1;
-                        clients.extend(welcome(stream, next_id, events.clone(), places.clone()));
+                        clients.extend(welcome(stream, user, next_id, events.clone(), places.clone()));
                     }
                 }
                 Event::Said(id, request) => {
@@ -201,9 +208,8 @@ fn give_key(clients: &mut [Client], id: u64, on: bool) {
 }
 
 /// Starts to listen to a new client.
-fn welcome(stream: UnixStream, id: u64, events: SyncSender<Event>, place: Arc<()>) -> Option<Client> {
+fn welcome(stream: UnixStream, user: u32, id: u64, events: SyncSender<Event>, place: Arc<()>) -> Option<Client> {
     stream.set_write_timeout(Some(PATIENCE)).ok()?;
-    let user = sys::user_of(&stream).ok()?;
     let reader = stream.try_clone().ok()?;
     let held = place.clone();
     let listen = move || {
@@ -244,6 +250,7 @@ fn drop_client(clients: &mut Vec<Client>, id: u64) {
 mod tests {
     use std::io::Write;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use omen_core::{FanMode, Gpu, Profile};
     use omen_hw::fixture::Fixture;
@@ -254,6 +261,8 @@ mod tests {
     struct Rig {
         f: Fixture,
         socket: PathBuf,
+        /// Whether the next client may come in.
+        open: Arc<AtomicBool>,
         events: SyncSender<Event>,
         engine: Option<thread::JoinHandle<()>>,
     }
@@ -267,13 +276,15 @@ mod tests {
             let (events, received) = queue();
             let mut service = Service::new(f.root(), f.root().path("/state"));
             let accepting = events.clone();
-            thread::spawn(move || accept(listener, accepting));
+            let open = Arc::new(AtomicBool::new(true));
+            let door = open.clone();
+            thread::spawn(move || accept(listener, accepting, |_| door.load(Ordering::SeqCst)));
             let sender = events.clone();
             let engine = thread::spawn(move || {
                 run(&mut service, &received, &sender, &Notifier::from_env());
                 service.stop(false);
             });
-            Rig { f, socket, events, engine: Some(engine) }
+            Rig { f, socket, open, events, engine: Some(engine) }
         }
 
         fn stop(&mut self) {
@@ -446,6 +457,23 @@ mod tests {
             assert!(Instant::now() < deadline, "nobody gets in any more");
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn who_may_not_come_in_is_told_so_and_changes_nothing() {
+        let rig = Rig::new();
+        rig.open.store(false, Ordering::SeqCst);
+        for _ in 0..3 * MAX_CLIENTS {
+            let mut stranger = Friend::new(&rig.socket);
+            // The door may be shut before this is said.
+            let _ = Request::Profile(Profile::Eco).write(&mut stranger.stream);
+            assert_eq!(stranger.hear(), Report::Forbidden);
+            assert!(!matches!(Report::read(&mut stranger.reader), Ok(Some(_))), "and nothing more");
+        }
+        rig.open.store(true, Ordering::SeqCst);
+        let mut friend = Friend::new(&rig.socket);
+        assert_eq!(friend.ask(&Request::Watch), Ok(()), "they took nobody's place");
+        assert_eq!(rig.f.get("/sys/firmware/acpi/platform_profile"), "balanced");
     }
 
     #[test]

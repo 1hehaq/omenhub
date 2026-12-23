@@ -24,7 +24,7 @@ UMask=0077
 # The service writes to /sys, listens to the kernel, tells it whether the Wi-Fi adapter may sleep
 # (for which Linux wants NET_ADMIN), and reads the graphics chip from a process of its own that has
 # given up being root. Everything else is closed. kernel/test runs it with these rights and no others.
-CapabilityBoundingSet=CAP_CHOWN CAP_KILL CAP_NET_ADMIN CAP_SETGID CAP_SETUID
+CapabilityBoundingSet=CAP_KILL CAP_NET_ADMIN CAP_SETGID CAP_SETUID
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

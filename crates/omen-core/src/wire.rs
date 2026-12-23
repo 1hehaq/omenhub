@@ -13,6 +13,7 @@
 //! | service | `settings`, `status` | document | the current state |
 //! | service | `key` | – | the OMEN key was pressed |
 //! | service | `bye` | – | from now on somebody else is told about the key, or nobody |
+//! | service | `forbidden` | – | this user may not use the service. The connection ends |
 
 use std::io::{self, BufRead, Read, Write};
 
@@ -49,6 +50,8 @@ pub enum Report {
     Key,
     /// There will be no more of those.
     Bye,
+    /// This user may not use the service, which says nothing else.
+    Forbidden,
 }
 
 impl Request {
@@ -86,6 +89,7 @@ impl Report {
             Report::Status(status) => write_frame(w, "status", &status.to_text()),
             Report::Key => write_frame(w, "key", ""),
             Report::Bye => write_frame(w, "bye", ""),
+            Report::Forbidden => write_frame(w, "forbidden", ""),
         }
     }
 
@@ -100,6 +104,7 @@ impl Report {
                 "status" => Report::Status(Status::parse(&body).map_err(bad)?),
                 "key" => Report::Key,
                 "bye" => Report::Bye,
+                "forbidden" => Report::Forbidden,
                 _ => continue,
             }));
         }
@@ -186,6 +191,7 @@ mod tests {
             Report::Status(Status { board: "8BCD".into(), ..Status::default() }),
             Report::Key,
             Report::Bye,
+            Report::Forbidden,
         ];
         let mut wire = Vec::new();
         reports.iter().for_each(|r| r.write(&mut wire).expect("write"));

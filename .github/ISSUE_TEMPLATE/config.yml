@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: When something is wrong
+    url: https://github.com/1hehaq/omenhub/blob/main/docs/troubleshooting.md
+    about: What the messages mean, and what helps

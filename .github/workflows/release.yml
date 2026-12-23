@@ -1,0 +1,88 @@
+# Builds the packages, tries them on the distributions they are for, and publishes them when a
+# version is tagged: git tag v0.2.0 && git push origin v0.2.0
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    # The C library here is from 2021, and the programs run with it and everything newer.
+    container: almalinux:9
+    steps:
+      - run: dnf install -y binutils gcc git make rpm-build xz
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+      - name: The tag is the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: make CARGO="cargo --offline"
+      - run: packaging/pack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+
+  try:
+    name: Install on ${{ matrix.on }}
+    needs: build
+    runs-on: ubuntu-latest
+    container: ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: "debian:12", install: "apt-get update && apt-get install -y ./*.deb", remove: "apt-get purge -y omenhub" }
+          - { on: "debian:13", install: "apt-get update && apt-get install -y ./*.deb", remove: "apt-get purge -y omenhub" }
+          - { on: "ubuntu:22.04", install: "apt-get update && apt-get install -y ./*.deb", remove: "apt-get purge -y omenhub" }
+          - { on: "ubuntu:24.04", install: "apt-get update && apt-get install -y ./*.deb", remove: "apt-get purge -y omenhub" }
+          - { on: "fedora:latest", install: "dnf install -y ./*.rpm", remove: "dnf remove -y omenhub" }
+          - { on: "opensuse/leap:16.0", install: "zypper --non-interactive --no-gpg-checks install ./*.rpm", remove: "zypper --non-interactive remove omenhub" }
+          - { on: "opensuse/tumbleweed", install: "zypper --non-interactive --no-gpg-checks install ./*.rpm", remove: "zypper --non-interactive remove omenhub" }
+          - { on: "archlinux:latest", install: "pacman -Syu --noconfirm make && tar -xzf ./*.tar.gz && make -C omenhub-*/ install INIT=systemd", remove: "make -C omenhub-*/ uninstall INIT=systemd" }
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+      - run: ${{ matrix.install }}
+      - name: The programs start
+        run: |
+          omenhub --version
+          omenhubd --version
+          omenctl --version
+      - run: ${{ matrix.remove }}
+      - name: Nothing stays
+        run: "! find / -xdev -name '*omenhub*' -not -path \"$GITHUB_WORKSPACE/*\" -not -path '/__w/*' -not -path '/proc/*' -not -path '/var/log/*' -not -path '/var/cache/*' | grep ."
+
+  publish:
+    name: Publish
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -- * >SHA256SUMS)
+          # The part of the changelog that is about this version.
+          awk -v version="${GITHUB_REF_NAME#v}" '/^## /{on = $2 == version; next} on' CHANGELOG.md >notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "omenhub ${GITHUB_REF_NAME#v}" --notes-file notes.md

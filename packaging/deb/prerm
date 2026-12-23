@@ -1,0 +1,8 @@
+#!/bin/sh
+# While the service still exists, so that it hands the fans back to the firmware.
+set -e
+[ "$1" = remove ] || exit 0
+if [ -d /run/systemd/system ]; then
+  systemctl disable --now omenhubd.service omenhub-module.service || true
+fi
+[ ! -d /sys/module/omenhub ] || rmmod omenhub || true

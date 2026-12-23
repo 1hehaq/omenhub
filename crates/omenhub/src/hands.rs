@@ -6,6 +6,7 @@ use omen_hw::{Adapter, Charge, Contact, Delay, Machine, Medium, Memory, Network,
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::{self, App, Ask, Page};
+use crate::desktop::Init;
 use crate::link::{Absence, News};
 use crate::now::{Degrees, Now};
 use crate::prefs::{Appearance, Prefs};
@@ -68,7 +69,7 @@ macro_rules! in_scenes {
 
 /// What a person takes for a control.
 fn controls(rt: &Runtime<App>) -> Vec<ElementInfo> {
-    let roles = ["button", "radio", "switch", "slider", "combobox", "listitem", "textbox"];
+    let roles = ["button", "radio", "switch", "slider", "combobox", "listitem", "textbox", "link"];
     rt.elements().into_iter().filter(|e| roles.contains(&e.role) && e.focusable && !e.inert).collect()
 }
 
@@ -167,11 +168,12 @@ fn every_control_does_something(scene_name: &str) {
         rt.state = scene(scene_name);
         settle(&mut rt);
         rt.take_copy_request();
+        rt.take_url_requests();
         let before = kept(&rt.state);
         work(&mut rt, &control, |s| kept(s) != before);
 
         let (role, name) = (control.role, name(&control));
-        let did = kept(&rt.state) != before || rt.take_copy_request().is_some();
+        let did = kept(&rt.state) != before || rt.take_copy_request().is_some() || !rt.take_url_requests().is_empty();
         // What is chosen already stays as it is.
         let should = !control.disabled && !control.item_selected;
         assert_eq!(did, should, "{scene_name}: {role} {name:?}");
@@ -240,6 +242,28 @@ fn nothing_pretends_with(scene_name: &str, (case, set): Case<App>) {
     }
 }
 
+/// The window has a button for systemd only. For the others it says what to type.
+#[test]
+fn without_systemd_it_says_how_to_start_the_service() {
+    for (init, start, at_boot) in [
+        (Init::OpenRc, "sudo rc-service omenhubd start", "sudo rc-update add omenhubd"),
+        (Init::Runit, "sudo ln -s /etc/sv/omenhubd /var/service", "sudo ln -s /etc/sv/omenhubd /var/service"),
+    ] {
+        let mut s = scene("settings");
+        (s.init, s.at_boot) = (Some(init), false);
+        NO_SERVICE.1(&mut s);
+        let mut rt = window(s, TALL);
+        assert!(rt.find_all_by_role("button", "Start service").is_empty(), "{init:?}");
+        let said = |rt: &Runtime<App>, words: &str| rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)));
+        assert!(said(&rt, start) && said(&rt, at_boot), "{init:?}");
+        let switch = rt.find_all_by_role("switch", "Start with the laptop");
+        assert!(switch.len() == 1 && switch[0].disabled, "{init:?}");
+        rt.state.at_boot = true;
+        settle(&mut rt);
+        assert!(!said(&rt, "To switch it on"), "{init:?}: it is on");
+    }
+}
+
 /// The adapter is not HP's, so what the laptop has of theirs is no matter here.
 #[test]
 fn the_wifi_adapter_needs_only_the_service() {
@@ -249,6 +273,16 @@ fn the_wifi_adapter_needs_only_the_service() {
     let mut rt = window(s, TALL);
     rt.click_by_role("radio", "Off");
     assert_eq!(rt.state.settings.wifi_saving, Some(false));
+}
+
+#[test]
+fn the_links_lead_to_the_project_and_nowhere_else() {
+    let mut rt = window(scene("settings"), TALL);
+    for (link, to) in [("Project page", ""), ("Report a problem", "/issues")] {
+        rt.click_by_role("link", link);
+        assert_eq!(rt.take_url_requests(), [format!("https://github.com/1hehaq/omenhub{to}")]);
+    }
+    assert_eq!(rt.elements().iter().filter(|e| e.role == "link").count(), 2);
 }
 
 #[test]

@@ -42,6 +42,7 @@ undervolting, which can crash it.
 
 <p align="center"><img src="docs/images/cooling-dark.png" width="900" alt="The Cooling page: both fans, the four ways to control them, and the curve editor with the current temperature on it"></p>
 <p align="center"><img src="docs/images/lighting-dark.png" width="900" alt="The Lighting page: the keyboard with its four zones in their colours, the effects, and a colour picker"></p>
+<p align="center"><img src="docs/images/network-dark.png" width="900" alt="The Network page: the signal, the speed and the delay to the router over time, the programs that use the connection, and the addresses"></p>
 
 ## Will it work on my laptop?
 
@@ -64,43 +65,53 @@ known to work. If you try it, please tell how it went, so that the next one does
 Keyboards with one light for each key are driven over USB, not by the firmware, and are not supported.
 On a laptop from another maker omenhub only shows readings.
 
-You need systemd, a Vulkan driver for the chip that drives your screen, and Wayland or X11. The kernel
-module is built on your laptop, for which `gcc`, `make` and the headers of your kernel must be
-installed.
+omenhub is for Linux 6.1 or newer on a 64-bit processor from Intel or AMD. HP's own app takes care of
+Windows, and other systems have no driver that omenhub could ask.
 
 ## Install
 
-On Arch Linux and its relatives, such as Omarchy:
+Take the package for your distribution from the [latest release](https://github.com/1hehaq/omenhub/releases/latest):
 
-```bash
-cd packaging && makepkg -si
-```
+| Distribution | In the folder with the download |
+|---|---|
+| Debian 12, Ubuntu 22.04, Mint 21, Pop!_OS and newer | `sudo apt install ./omenhub_*_amd64.deb` |
+| Fedora, Nobara, Bazzite and relatives | `sudo dnf install ./omenhub-*.rpm`, or `rpm-ostree install ./omenhub-*.rpm` where the system is read-only |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./omenhub-*.rpm` |
+| Arch Linux, Manjaro, EndeavourOS and relatives | get this repository, then `cd packaging && makepkg -si` |
+| any other with glibc 2.34 or newer | unpack `omenhub-*-x86_64.tar.gz`, then `sudo make install` in its folder |
 
-Elsewhere, with Rust 1.99 or newer:
+Or build it yourself, with Rust 1.99 or newer. Everything omenhub is made of is in this repository, so
+that downloads nothing:
 
 ```bash
 make && sudo make install
 ```
 
-Everything omenhub is made of is in this repository, so building it downloads nothing.
+**The kernel module is built on your laptop** when the service starts, for the kernel that runs. That
+takes `gcc`, `make` and the headers of your kernel. If something is missing, the window names the
+package. With Secure Boot the module is signed there, too, and
+[you may have to make the key known once](docs/troubleshooting.md#secure-boot).
 
-Open omenhub and press *Start service*. The service is what controls the laptop; the window only asks
-it to. This does the same:
+**Then open omenhub and press *Start service*.** The service is what controls the laptop; the window only
+asks it to. Look around, and when everything is as it should be, switch on *Settings → Start with the
+laptop*. Until then, any restart gives you the laptop as it was. The same by hand:
 
-```bash
-sudo systemctl start omenhubd
-```
+| | Start it now | Start it with the laptop |
+|---|---|---|
+| systemd | `sudo systemctl start omenhubd` | `sudo systemctl enable omenhubd` |
+| OpenRC | `sudo rc-service omenhubd start` | `sudo rc-update add omenhubd` |
+| runit | `sudo ln -s /etc/sv/omenhubd /var/service` | the same |
+| anything else | as root, `/usr/local/libexec/omenhub/load-module`, then `omenhubd` | the same two in its start script |
 
-Look around, and when everything is as it should be, switch on *Settings → Start with the laptop*, or:
+`make install` finds out which one you have. `make install INIT=openrc` tells it.
 
-```bash
-sudo systemctl enable omenhubd
-```
+**To remove it,** use your package manager, or `sudo make uninstall`. Both give the fans and the battery
+back to the firmware first.
 
-Until then, any restart gives you the laptop as it was.
-
-To remove it, use `sudo pacman -Rns omenhub` or `sudo make uninstall`. Both give the fans and the
-battery back to the firmware first.
+omenhub was built and tried on Arch Linux with systemd. The packages for the others are installed and
+started by [a machine](.github/workflows/release.yml) before each release, but not on a laptop, and nobody
+has tried OpenRC, runit and NixOS yet. If it does not work on yours, please
+[say so](https://github.com/1hehaq/omenhub/issues).
 
 ## What keeps the laptop safe
 
@@ -194,6 +205,8 @@ cargo test --workspace
 - [docs/protocol.md](docs/protocol.md): how the firmware is asked
 - [docs/hardware-checklist.md](docs/hardware-checklist.md): what to check on a real laptop
 - [docs/troubleshooting.md](docs/troubleshooting.md): when something is wrong
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to help, above all with a model that nobody has tried
+- [CHANGELOG.md](CHANGELOG.md): what is new
 
 ## Thanks
 
@@ -204,8 +217,9 @@ others named in [docs/protocol.md](docs/protocol.md#sources), without taking the
 
 ## Licence
 
-The programs are under the [MIT licence](LICENSE), the kernel module under GPL-2.0. Rune is under the MIT
-licence as well, and [rune/README.md](rune/README.md) names what else is in it.
+omenhub is by haq ([@1hehaq](https://github.com/1hehaq)). The programs are under the [MIT licence](LICENSE),
+the kernel module is under [GPL-2.0](kernel/LICENSE). Rune is under the MIT licence as well, and
+[rune/README.md](rune/README.md) names what else is in it.
 
 omenhub is not made, supported or approved by HP. OMEN and the OMEN logo are trademarks of HP Inc. and
 are used here to say which laptops this is for. The logo file is from

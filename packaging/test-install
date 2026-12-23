@@ -1,0 +1,107 @@
+#!/bin/sh
+# Installs omenhub into a temporary directory in all the ways there are, and looks at what came of it.
+# The programs need not be built for this.
+set -u
+cd "$(dirname "$0")/.." || exit
+top=$(mktemp -d)
+trap 'rm -rf "${top:?}"' EXIT
+failed=0
+
+is() {
+  what=$1
+  shift
+  if "$@"; then
+    echo "ok: $what"
+  else
+    echo "FAILED: $what"
+    failed=1
+  fi
+}
+not() { ! "$@"; }
+
+mkdir "$top/built"
+for program in omenhub omenhubd omenctl; do
+  printf '#!/bin/sh\n' >"$top/built/$program"
+done
+
+# into <folder> <make's arguments>
+into() {
+  folder=$1
+  shift
+  make -s "BUILT=$top/built" "DESTDIR=$top/$folder" "$@" >"$top/output" 2>&1 || {
+    cat "$top/output"
+    return 1
+  }
+}
+# The documentation may speak of other places, what runs may not.
+in_all() { grep -rl --exclude='*.md' -- "$2" "$top/$1"; }
+files() { find "$top/$1" -type f | sed "s|$top/$1||" | sort; }
+
+is "it installs by hand" into hand install
+root=$top/hand/usr/local
+for file in bin/omenhub bin/omenhubd bin/omenctl libexec/omenhub/load-module src/omenhub/omenhub.c src/omenhub/Makefile \
+  lib/systemd/system/omenhubd.service lib/systemd/system/omenhub-module.service share/applications/omenhub.desktop \
+  share/icons/hicolor/scalable/apps/omenhub.svg share/metainfo/io.github._1hehaq.omenhub.metainfo.xml \
+  share/licenses/omenhub/LICENSE share/licenses/omenhub/kernel/LICENSE share/licenses/omenhub/rune/LICENSE \
+  share/licenses/omenhub/rune/themes/opencode/assets/fonts/Inter-LICENSE.txt; do
+  is "with $file" test -s "$root/$file"
+done
+is "and names no place where it is not" not in_all hand '/usr/\(bin\|lib/omenhub\|src\|share\)'
+is "the service starts what is there" grep -qx "ExecStart=/usr/local/bin/omenhubd" "$root/lib/systemd/system/omenhubd.service"
+is "the module's, too" grep -qx "ExecStart=/usr/local/libexec/omenhub/load-module" "$root/lib/systemd/system/omenhub-module.service"
+is "which finds the source" grep -q ":-/usr/local/src/omenhub}" "$root/libexec/omenhub/load-module"
+is "a program can be started" test -x "$root/bin/omenctl"
+is "nothing lies outside" test -z "$(files hand | grep -v '^/usr/local/')"
+
+is "it installs as a package" into package install PREFIX=/usr LIBEXEC=/usr/lib/omenhub
+is "in the places of one" test -x "$top/package/usr/lib/omenhub/load-module"
+is "with the service as it is here" cmp -s packaging/omenhubd.service "$top/package/usr/lib/systemd/system/omenhubd.service"
+is "and the loader" cmp -s packaging/load-module "$top/package/usr/lib/omenhub/load-module"
+
+is "it installs for OpenRC" into openrc install INIT=openrc
+is "with its script" test -x "$top/openrc/etc/init.d/omenhubd"
+is "that starts what is there" grep -qx "command=/usr/local/bin/omenhubd" "$top/openrc/etc/init.d/omenhubd"
+is "it installs for runit" into runit install INIT=runit
+is "with its scripts" test -x "$top/runit/etc/sv/omenhubd/run" -a -x "$top/runit/etc/sv/omenhubd/finish"
+is "that start what is there" grep -qx "exec /usr/local/bin/omenhubd" "$top/runit/etc/sv/omenhubd/run"
+for other in openrc runit; do
+  is "nothing for systemd is there with $other" not test -e "$top/$other/usr/local/lib/systemd"
+done
+is "an unknown one is refused" not into none install INIT=upstart
+
+files hand >"$top/installed"
+for way in "hand" "package PREFIX=/usr LIBEXEC=/usr/lib/omenhub" "openrc INIT=openrc" "runit INIT=runit"; do
+  set -- $way
+  folder=$1
+  shift
+  is "$folder: it can be removed" into "$folder" uninstall "$@"
+  is "$folder: and nothing stays" test -z "$(files "$folder")"
+  is "$folder: not even folders of its own" test -z "$(find "$top/$folder" -name '*omenhub*')"
+done
+
+# ---- what can be downloaded ----
+
+# Any programs do for this, as long as they can be asked what they need.
+mkdir "$top/any"
+for program in omenhub omenhubd omenctl; do
+  cp "$(command -v sleep)" "$top/any/$program"
+done
+packs() { BUILT="$top/any" DIST="$top/dist" packaging/pack "$@" >"$top/output" 2>&1 || { cat "$top/output"; return 1; }; }
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+
+is "an archive is packed" packs archive
+mkdir "$top/unpacked"
+tar -xzf "$top/dist/omenhub-$version-x86_64.tar.gz" -C "$top/unpacked"
+is "whose programs are ready" make -s -C "$top/unpacked/omenhub-$version-x86_64" all install "DESTDIR=$top/archive" CARGO=false
+is "and which installs the same" test "$(files archive)" = "$(cat "$top/installed")"
+
+is "a package for Debian is packed" packs deb
+deb=$top/dist/omenhub_${version}_amd64.deb
+is "with its parts in order" test "$(ar t "$deb" | tr '\n' ' ')" = "debian-binary control.tar.gz data.tar.xz "
+control() { ar p "$deb" control.tar.gz | tar -xzO "./$1"; }
+is "that says what it is" test "$(control control | sed -n 's/^Version: //p')" = "$version"
+is "and which C library it needs" sh -c 'echo "$1" | grep -q "^Depends: libc6 (>= 2\.[0-9]*)"' - "$(control control)"
+is "with scripts that can run" sh -n -c "$(control postinst; control prerm; control postrm)"
+is "and everything belongs to root" test -z "$(ar p "$deb" data.tar.xz | tar -tvJ | grep -v ' 0/0 ')"
+
+exit $failed

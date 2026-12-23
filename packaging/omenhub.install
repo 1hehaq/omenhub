@@ -1,5 +1,5 @@
 post_install() {
-  systemctl daemon-reload
+  [[ -d /run/systemd/system ]] && systemctl daemon-reload
   cat <<'TEXT'
 Open omenhub and press "Start service", or run:  sudo systemctl start omenhubd
 Without it omenhub only shows what the laptop does. To have it after every restart:
@@ -8,17 +8,18 @@ TEXT
 }
 
 post_upgrade() {
+  [[ -d /run/systemd/system ]] || return 0
   systemctl daemon-reload
   systemctl try-restart omenhub-module.service omenhubd.service
 }
 
 # While the service still exists, so that it hands the fans back to the firmware.
 pre_remove() {
-  systemctl disable --now omenhubd.service omenhub-module.service
+  [[ ! -d /run/systemd/system ]] || systemctl disable --now omenhubd.service omenhub-module.service
   [[ ! -d /sys/module/omenhub ]] || rmmod omenhub
 }
 
 post_remove() {
-  systemctl daemon-reload
+  [[ ! -d /run/systemd/system ]] || systemctl daemon-reload
   echo "The settings are still in /var/lib/omenhub."
 }

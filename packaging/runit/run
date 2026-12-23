@@ -1,0 +1,10 @@
+#!/bin/sh
+# omenhub's service on systems that start with runit. This switches it on, now and at every start
+# of the laptop:  ln -s /etc/sv/omenhubd /var/service
+exec 2>&1
+# Start the laptop with omenhub=off on the kernel command line to leave everything out.
+if grep -qw omenhub=off /proc/cmdline; then
+	exec sleep infinity
+fi
+/usr/lib/omenhub/load-module
+exec /usr/bin/omenhubd

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+[ ! -d /run/systemd/system ] || systemctl daemon-reload
+# The settings, the built modules and a key for Secure Boot stay until the package is purged.
+[ "$1" != purge ] || rm -rf /var/lib/omenhub /var/lib/omenhub-module

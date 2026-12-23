@@ -1,7 +1,7 @@
 //! omenhubd, the omenhub service. `docs/architecture.md` has the overview.
 
 use std::fs::{self, Permissions};
-use std::os::unix::fs::{PermissionsExt, chown};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -12,7 +12,7 @@ use omen_hw::{Controls, Root, serve_gpu_helper};
 use omenhubd::notify::Notifier;
 use omenhubd::service::{Service, release};
 use omenhubd::store::Store;
-use omenhubd::{server, sys, watch};
+use omenhubd::{access, server, sys, watch};
 
 const HELP: &str = "\
 omenhubd - the service behind omenhub
@@ -26,9 +26,6 @@ Options:
       --root <DIR>     look for /sys and /proc in this directory instead, for development
   -V, --version        print the version
   -h, --help           print this text";
-
-/// Who may use the service, by the first of these groups that exists.
-const GROUPS: [&str; 2] = ["wheel", "sudo"];
 
 struct Options {
     release: bool,
@@ -96,7 +93,7 @@ fn main() -> ExitCode {
 fn run(options: Options) -> Result<(), String> {
     // Before any thread exists, so that all of them leave the signals alone.
     let stop = sys::stop_signals().map_err(|e| format!("signals: {e}"))?;
-    let listener = listen(&options.socket).map_err(|e| format!("{}: {e}", options.socket.display()))?;
+    let (listener, me) = listen(&options.socket).map_err(|e| format!("{}: {e}", options.socket.display()))?;
     let notifier = Notifier::from_env();
     let (events, queue) = server::queue();
     let mut service = Service::new(options.root.clone(), options.state);
@@ -106,7 +103,8 @@ fn run(options: Options) -> Result<(), String> {
     let spawn = |name: &str, work: Box<dyn FnOnce() + Send>| {
         thread::Builder::new().name(name.into()).spawn(work).map_err(|e| format!("thread: {e}"))
     };
-    spawn("accept", Box::new(move || server::accept(listener, clients)))?;
+    let may_enter = move |peer: &sys::Peer| peer.user == me || access::may_use(peer, &Root::default());
+    spawn("accept", Box::new(move || server::accept(listener, clients, may_enter)))?;
     spawn(
         "listen",
         Box::new(move || {
@@ -125,8 +123,9 @@ fn run(options: Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the socket for root and the administrators.
-fn listen(path: &Path) -> std::io::Result<UnixListener> {
+/// Opens the socket. Everybody can knock; [`access`] says who comes in. Also returns the user this
+/// runs as, which on a developer's desk is not root.
+fn listen(path: &Path) -> std::io::Result<(UnixListener, u32)> {
     if UnixStream::connect(path).is_ok() {
         return Err(std::io::Error::other("another omenhubd is running"));
     }
@@ -136,22 +135,8 @@ fn listen(path: &Path) -> std::io::Result<UnixListener> {
         fs::create_dir_all(dir)?;
     }
     let listener = UnixListener::bind(path)?;
-    // Until here only the owner can write to it, and so connect.
-    if let Some(group) = fs::read_to_string("/etc/group").ok().and_then(|groups| admin_group(&groups)) {
-        chown(path, None, Some(group))?;
-    }
-    fs::set_permissions(path, Permissions::from_mode(0o660))?;
-    Ok(listener)
-}
-
-/// The number of the administrators' group in the text of `/etc/group`.
-fn admin_group(groups: &str) -> Option<u32> {
-    GROUPS.iter().find_map(|wanted| {
-        groups.lines().find_map(|line| {
-            let mut fields = line.split(':');
-            (fields.next() == Some(wanted)).then(|| fields.nth(1)?.parse().ok())?
-        })
-    })
+    fs::set_permissions(path, Permissions::from_mode(0o666))?;
+    Ok((listener, fs::metadata(path)?.uid()))
 }
 
 /// Whether the machine is going down, as opposed to only this service.
@@ -163,14 +148,6 @@ fn is_switching_off() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_first_administrators_group_is_found() {
-        let groups = "root:x:0:\nsudo:x:27:\nwheel:x:998:someone\n";
-        assert_eq!(admin_group(groups), Some(998));
-        assert_eq!(admin_group("sudo:x:27:\n"), Some(27));
-        assert_eq!(admin_group("wheelers:x:5:\nroot:x:0:\n"), None);
-    }
 
     #[test]
     fn options_are_understood_or_refused() {

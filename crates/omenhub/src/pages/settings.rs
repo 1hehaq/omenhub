@@ -2,12 +2,12 @@
 
 use omen_core::Caps;
 use rune::{El, col, icon, row, text};
-use rune_kit::{CopyButton, SegmentedControl, Switch};
+use rune_kit::{ControlSize, CopyButton, Link, SegmentedControl, Switch};
 use rune_theme_opencode::icons as ic;
 
 use super::{Question, copy_button, fact, start_service};
 use crate::app::{App, Ask, Service};
-use crate::desktop;
+use crate::desktop::{self, Init};
 use crate::icons;
 use crate::link::Absence;
 use crate::now::Degrees;
@@ -90,7 +90,7 @@ fn service(s: &App, look: &Look) -> El {
         Service::Calling => text("Looking for it").font(NUMBER_MEDIUM).color(k.c.text_muted),
         Service::Absent(Absence::Missing) => state(false, "Not installed"),
         Service::Absent(Absence::Forbidden) => state(false, "Not for this account"),
-        Service::Absent(Absence::Stopped) => row().gap(12.0).center_y().child(state(false, "Stopped")).child(start_service(s, look)),
+        Service::Absent(Absence::Stopped) => row().gap(12.0).center_y().child(state(false, "Stopped")).children(start_service(s, look)),
     };
     let module = match (s.service, s.status.module) {
         (Service::Here, true) => state(true, "Loaded"),
@@ -108,20 +108,26 @@ fn service(s: &App, look: &Look) -> El {
         Some(good) => state(good, name),
         None => text(name).font(NUMBER_MEDIUM).color(k.c.text_muted),
     };
-    let at_boot = Switch::new(s.at_boot == Some(true))
+    let at_boot = Switch::new(s.at_boot)
         .key("at-boot")
         .label("Start with the laptop")
         .hide_label()
-        .disabled(s.at_boot.is_none() || s.busy)
+        .disabled(s.init != Some(Init::Systemd) || s.busy)
         .on_toggle(|s: &mut App| {
-            let verb = if s.at_boot == Some(true) { "disable" } else { "enable" };
+            let verb = if s.at_boot { "disable" } else { "enable" };
             // Without the reload it asks for the password once, not twice.
             s.run(move || desktop::command("systemctl", &["--no-reload", verb, desktop::SERVICE]));
         })
         .build(k);
+    let mut about_boot = "While this is off, any restart gives you the laptop as it was without omenhub.".to_owned();
+    if let Some([_, command]) = s.init.and_then(Init::by_hand)
+        && !s.at_boot
+    {
+        about_boot += &format!(" To switch it on: {command}");
+    }
     let mut rows = vec![
         setting(k, "running", "omenhub service", "Drives the fans, the light and the limits, also while this window is closed.", running),
-        setting(k, "at-boot", "Start with the laptop", "While this is off, any restart gives you the laptop as it was without omenhub.", at_boot),
+        setting(k, "at-boot", "Start with the laptop", &about_boot, at_boot),
         setting(k, "module", "Kernel module", "Talks to the laptop's firmware. Without it only the profile and the graphics switch can be set.", module),
         setting(k, "board", "Mainboard", &board, sign),
     ];
@@ -170,7 +176,7 @@ fn about(s: &App, look: &Look) -> El {
                 .grow(1.0)
                 .gap(3.0)
                 .child(text(format!("omenhub {}", env!("CARGO_PKG_VERSION"))).font(CARD_TITLE).color(k.c.text_base))
-                .child(about_text(k, "A control panel for HP OMEN and Victus laptops on Linux. Free software under the MIT licence.")),
+                .child(about_text(k, "The control panel for HP OMEN and Victus laptops on Linux, by haq (@1hehaq). MIT licence.")),
         )
         .child(copy_button(s, "details", CopyButton::lazy(|s: &mut App| Some(details(s)))).label("Copy details").show_label(true).build(k));
     let facts = col()
@@ -182,9 +188,16 @@ fn about(s: &App, look: &Look) -> El {
         .child(fact(look, "Processor", value(&m.cpu), ""))
         .child(fact(look, "Graphics", value(m.gpu.as_deref().unwrap_or("None")), ""))
         .child(fact(look, "System", value(&format!("{}, Linux {}", m.os, m.kernel)), ""));
+    let project = env!("CARGO_PKG_REPOSITORY");
+    let link = |words: &str, to: String| Link::new(words).control_size(ControlSize::Small).href(to).build(k).key(words.to_owned());
+    let links = row()
+        .key("links")
+        .gap(18.0)
+        .child(link("Project page", project.to_owned()))
+        .child(link("Report a problem", format!("{project}/issues")));
     let mark = "OMEN and the OMEN logo are trademarks of HP. omenhub is not made or endorsed by HP. \
                 Built with Rune, in the design language of OpenCode Desktop.";
-    card(k).key("about").w_full().px(20.0).py(20.0).gap(18.0).child(head).child(facts).child(about_text(k, mark))
+    card(k).key("about").w_full().px(20.0).py(20.0).gap(18.0).child(head).child(facts).child(about_text(k, mark)).child(links)
 }
 
 /// For a bug report. Nothing in it names the person or the single machine.

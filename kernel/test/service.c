@@ -9,6 +9,7 @@
 #include <linux/capability.h>
 #include <linux/genetlink.h>
 #include <linux/nl80211.h>
+#include <grp.h>
 #include <net/if.h>
 #include <signal.h>
 #include <sys/prctl.h>
@@ -58,6 +59,32 @@ static void does(const char *command)
 	check(!code, "%s%s", command, code ? " failed" : "");
 }
 
+/* What a file of the system says. */
+static void system_file(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	ssize_t length = strlen(text);
+
+	check(write(fd, text, length) == length, "%s is written", path);
+	close(fd);
+}
+
+/* Whether a user who is only in this one group may change something. */
+static int may(uid_t user, gid_t group)
+{
+	pid_t pid;
+
+	fflush(stdout);
+	pid = fork();
+	if (!pid) {
+		if (setgroups(1, &group) || setgid(user) || setuid(user))
+			_exit(126);
+		execl("/omenctl", "/omenctl", "profile", "balanced", NULL);
+		_exit(127);
+	}
+	return exit_code(pid);
+}
+
 /* For what has to be noticed by the service first. */
 static void does_within(int milliseconds, const char *command)
 {
@@ -80,7 +107,6 @@ static void fails(const char *command)
 static void keep_only_the_rights_of_the_unit(void)
 {
 	static const struct { const char *name; int number; } known[] = {
-		{ "CAP_CHOWN", CAP_CHOWN },
 		{ "CAP_KILL", CAP_KILL },
 		{ "CAP_NET_ADMIN", CAP_NET_ADMIN },
 		{ "CAP_SETGID", CAP_SETGID },
@@ -262,6 +288,19 @@ int main(void)
 	reads("fan_control", "3000 3200");
 	reads("fan_speed", "3000 3200");
 	does("/omenctl");
+
+	step("who may use it");
+	mkdir("/etc", 0755);
+	mkdir("/run/systemd", 0755);
+	mkdir("/run/systemd/seats", 0755);
+	check(may(1000, 1000) == 1, "where nothing is said about users, only root");
+	system_file("/etc/group", "root:x:0:\nwheel:x:10:somebody\nusers:x:100:\nomenhub:x:970:\n");
+	check(may(1000, 100) == 1, "a user from elsewhere is refused");
+	check(may(1000, 10) == 0, "an administrator is let in");
+	check(may(1000, 970) == 0, "and so is a member of the group omenhub");
+	system_file("/run/systemd/seats/seat0", "IS_SEAT0=1\nACTIVE=2\nACTIVE_UID=1000\nUIDS=1000 1001\n");
+	check(may(1000, 100) == 0, "whoever sits at the laptop is let in");
+	check(may(1001, 100) == 1, "but not who is logged in behind");
 
 	step("wishes that are not safe");
 	fails("/omenctl fan 1000");

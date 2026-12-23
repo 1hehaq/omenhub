@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs however the service ended, a crash included: the firmware gets the fans back.
+exec /usr/bin/omenhubd --release

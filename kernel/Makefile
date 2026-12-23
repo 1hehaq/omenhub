@@ -2,7 +2,7 @@
 obj-m := omenhub.o
 
 KERNEL ?= $(shell uname -r)
-KDIR ?= /usr/lib/modules/$(KERNEL)/build
+KDIR ?= /lib/modules/$(KERNEL)/build
 
 .PHONY: all check test clean
 

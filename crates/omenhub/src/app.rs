@@ -16,6 +16,7 @@ use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, 
 use rune_kit::{ColorInputState, ControlSize, CopyButtonState, Hsv, Kit, SelectState};
 use rune_theme_opencode::icons as ic;
 
+use crate::desktop::{self, Init};
 use crate::feed::{Feed, Reading};
 use crate::history::{History, Series};
 use crate::link::{Absence, Link, News, Outbox};
@@ -31,7 +32,7 @@ use crate::ui::flows::Flows;
 use crate::ui::keyboard::Keyboard;
 use crate::ui::rotor::Rotor;
 use crate::ui::tile::Spark;
-use crate::{desktop, icons, pages};
+use crate::{icons, pages};
 
 /// The sidebar's width, and the least and the most it can be dragged to.
 pub const SIDEBAR: (f32, f32, f32) = (232.0, 180.0, 340.0);
@@ -172,8 +173,10 @@ pub struct App {
     pub flows: Flows,
     /// Whether the OMEN key opens this window.
     pub has_key: bool,
-    /// Whether the service starts with the laptop.
-    pub at_boot: Option<bool>,
+    /// What starts the service here, or `None` if there is none.
+    pub init: Option<Init>,
+    /// Whether it does so with the laptop.
+    pub at_boot: bool,
     /// The question that is open.
     pub asking: Option<Ask>,
     /// Whether the menus of this page are open, by their keys. See `pages::menu`.
@@ -239,7 +242,8 @@ impl App {
             network: None,
             flows: Flows::default(),
             has_key: false,
-            at_boot: None,
+            init: None,
+            at_boot: false,
             asking: None,
             menus: BTreeMap::new(),
             copies: BTreeMap::new(),
@@ -342,10 +346,12 @@ impl App {
         if self.staged {
             return;
         }
+        let system = Path::new("/");
+        self.init = Init::find(system);
         match self.page {
             Page::Lighting => self.accent = accent(),
             Page::Settings => {
-                self.at_boot = desktop::at_boot(Path::new("/"));
+                self.at_boot = self.init.is_some_and(|init| init.at_boot(system));
                 self.has_key = desktop::has_key();
             }
             _ => {}
@@ -485,7 +491,7 @@ impl App {
                 return self.trouble.is_some();
             }
             // For the helper that waits for the key.
-            News::Report(Report::Key | Report::Bye) => {}
+            News::Report(Report::Key | Report::Bye | Report::Forbidden) => {}
         }
         false
     }

@@ -1,0 +1,108 @@
+#!/bin/sh
+# Packs the built programs for those who do not want to build them:
+#
+#   packaging/pack archive     omenhub-<version>-x86_64.tar.gz, for any distribution
+#   packaging/pack deb         for Debian, Ubuntu, Mint, Pop!_OS and their relatives
+#   packaging/pack rpm         for Fedora, openSUSE and their relatives; needs rpmbuild
+#
+# The files go to dist/, or to $DIST. The programs run on systems with the C library they were built with, or a
+# newer one, so build them on an old distribution. .github/workflows/release.yml does it.
+set -eu
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+built=${BUILT:-$PWD/target/release}
+dist=${DIST:-dist}
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+umask 022
+mkdir -p "$dist"
+
+# So that the same programs always make the same package.
+now=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
+pack() {
+  tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$now" "$@"
+}
+# The version of the C library that the programs ask for.
+glibc() {
+  for program in omenhub omenhubd omenctl; do
+    objdump -T "$built/$program"
+  done | sed -n 's/.*GLIBC_\([0-9][0-9.]*\).*/\1/p' | sort -Vu | tail -n 1
+}
+
+archive() {
+  name=omenhub-$version-x86_64
+  mkdir -p "$work/$name/bin" "$work/$name/crates/omenhub/assets" "$work/$name/docs"
+  cp "$built/omenhub" "$built/omenhubd" "$built/omenctl" "$work/$name/bin"
+  cp Makefile README.md LICENSE CHANGELOG.md "$work/$name"
+  cp docs/*.md "$work/$name/docs"
+  cp crates/omenhub/assets/omen.svg "$work/$name/crates/omenhub/assets"
+  mkdir "$work/$name/kernel" "$work/$name/packaging"
+  cp kernel/omenhub.c kernel/Makefile kernel/LICENSE "$work/$name/kernel"
+  find rune -name '*LICENSE*' -o -name '*NOTICES*' | xargs cp --parents -t "$work/$name"
+  cp -r packaging/load-module packaging/*.service packaging/omenhubd.openrc packaging/runit packaging/omenhub.desktop \
+    packaging/*.metainfo.xml "$work/$name/packaging"
+  pack -C "$work" -czf "$dist/$name.tar.gz" "$name"
+  echo "$dist/$name.tar.gz"
+}
+
+deb() {
+  root=$work/root
+  make -s install DESTDIR="$root" PREFIX=/usr LIBEXEC=/usr/lib/omenhub INIT=systemd BUILT="$built"
+  # Where Debian looks for them.
+  mv "$root/usr/share/licenses/omenhub/LICENSE" "$root/usr/share/doc/omenhub/copyright"
+  mv "$root/usr/share/licenses/omenhub" "$root/usr/share/doc/omenhub/licenses"
+  rmdir "$root/usr/share/licenses"
+  cat >>"$root/usr/share/doc/omenhub/copyright" <<'TEXT'
+
+This is for the programs. The kernel module is under the GNU General Public License, version 2, which
+is in /usr/share/common-licenses/GPL-2. The licences of the other parts are in the folder "licenses"
+next to this file.
+TEXT
+  mkdir "$work/control"
+  cp packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm "$work/control"
+  (cd "$root" && find . -type f -exec md5sum {} + | sed 's|  \./|  |' | sort -k 2) >"$work/control/md5sums"
+  cat >"$work/control/control" <<TEXT
+Package: omenhub
+Version: $version
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: haq <162917546+1hehaq@users.noreply.github.com>
+Homepage: https://github.com/1hehaq/omenhub
+Installed-Size: $(du -sk "$root" | cut -f 1)
+Depends: libc6 (>= $(glibc)), libgcc-s1, libvulkan1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcb1
+Recommends: gcc, make, openssl, linux-headers-amd64 | linux-headers-generic | linux-headers, mesa-vulkan-drivers | vulkan-icd
+Description: control panel for HP OMEN and Victus laptops
+ omenhub does on Linux what OMEN Gaming Hub does on Windows: performance modes,
+ fans, keyboard lighting, power limits, battery care and the graphics switch,
+ with live readings from the laptop's own sensors.
+ .
+ Its kernel module is built on the laptop at the first start, which takes gcc,
+ make and the headers of the kernel. Without it there is less to control.
+TEXT
+  echo 2.0 >"$work/debian-binary"
+  pack -C "$work/control" -czf "$work/control.tar.gz" .
+  pack -C "$root" -cJf "$work/data.tar.xz" .
+  name=omenhub_${version}_amd64.deb
+  (cd "$work" && ar rcD package debian-binary control.tar.gz data.tar.xz)
+  mv "$work/package" "$dist/$name"
+  echo "$dist/$name"
+}
+
+rpm() {
+  rpmbuild -bb --quiet --define "_topdir $work/rpm" --define "top $PWD" --define "version_ $version" \
+    --define "built $built" packaging/rpm/omenhub.spec
+  cp "$work"/rpm/RPMS/x86_64/*.rpm "$dist"
+  echo "$dist/$(basename "$work"/rpm/RPMS/x86_64/*.rpm)"
+}
+
+[ $# -gt 0 ] || set -- archive deb rpm
+for kind; do
+  case $kind in
+    archive | deb | rpm) "$kind" ;;
+    *)
+      echo "packaging/pack: \"$kind\" is no kind of package; there are archive, deb and rpm" >&2
+      exit 2
+      ;;
+  esac
+done

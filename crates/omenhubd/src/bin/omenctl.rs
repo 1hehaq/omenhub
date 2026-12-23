@@ -99,19 +99,25 @@ const RETRY: Duration = Duration::from_secs(3);
 /// Runs a command whenever the OMEN key is pressed. It comes back when somebody else is told about
 /// the key instead.
 fn follow_key(command: &[&str]) -> Result<String, String> {
+    let mut let_in = false;
     loop {
         match Service::open() {
-            Ok(mut service) => {
-                service.ask(&Request::Key(true))?;
-                loop {
-                    match service.hear(Duration::from_secs(3600)) {
-                        Ok(Some(Report::Key)) => start(command)?,
-                        Ok(Some(Report::Bye)) => return Ok(String::new()),
-                        Ok(_) => {}
-                        Err(_) => break,
+            Ok(mut service) => match service.ask(&Request::Key(true)) {
+                Ok(_) => {
+                    let_in = true;
+                    loop {
+                        match service.hear(Duration::from_secs(3600)) {
+                            Ok(Some(Report::Key)) => start(command)?,
+                            Ok(Some(Report::Bye)) => return Ok(String::new()),
+                            Ok(_) => {}
+                            Err(_) => break,
+                        }
                     }
                 }
-            }
+                // It is going away right now, or somebody else sits at the laptop for a while.
+                Err(_) if let_in => {}
+                Err(e) => return Err(e),
+            },
             Err(e) if is_not_there(&e) => {}
             Err(e) => return Err(why_not(&e)),
         }
@@ -226,6 +232,8 @@ fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
     word.parse().map_err(|_| format!("\"{word}\" is not a number that fits here"))
 }
 
+const FORBIDDEN: &str = "only whoever sits at the laptop, its administrators and members of the group omenhub may do this";
+
 /// A connection to omenhubd.
 struct Service {
     reader: BufReader<UnixStream>,
@@ -239,7 +247,10 @@ impl Service {
 
     fn open() -> io::Result<Service> {
         let path = std::env::var_os("OMENHUB_SOCKET").map_or_else(|| PathBuf::from(SOCKET), PathBuf::from);
-        let stream = UnixStream::connect(path)?;
+        Service::new(UnixStream::connect(path)?)
+    }
+
+    fn new(stream: UnixStream) -> io::Result<Service> {
         Ok(Service { reader: BufReader::new(stream.try_clone()?), stream })
     }
 
@@ -247,6 +258,7 @@ impl Service {
     fn hear(&mut self, wait: Duration) -> Result<Option<Report>, String> {
         self.stream.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
         match Report::read(&mut self.reader) {
+            Ok(Some(Report::Forbidden)) => Err(FORBIDDEN.into()),
             Ok(Some(report)) => Ok(Some(report)),
             Ok(None) => Err("omenhubd closed the connection".into()),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(None),
@@ -255,7 +267,8 @@ impl Service {
     }
 
     fn ask(&mut self, request: &Request) -> Result<String, String> {
-        request.write(&mut self.stream).map_err(|e| e.to_string())?;
+        // If the service has hung up already, it may have said why.
+        let _ = request.write(&mut self.stream);
         loop {
             match self.hear(Duration::from_secs(5))? {
                 Some(Report::Done(result)) => return result.map(|()| String::new()),
@@ -307,7 +320,7 @@ fn is_not_there(error: &io::Error) -> bool {
 fn why_not(error: &io::Error) -> String {
     match error.kind() {
         _ if is_not_there(error) => "the service omenhubd is not running".to_owned(),
-        ErrorKind::PermissionDenied => "you are not in the group that may use the service omenhubd".to_owned(),
+        ErrorKind::PermissionDenied => FORBIDDEN.to_owned(),
         _ => format!("omenhubd: {error}"),
     }
 }
@@ -473,6 +486,15 @@ mod tests {
 
     fn after(command: &str) -> Result<Settings, String> {
         on(&Status { profile: Some(Profile::Balanced), ..laptop() }, command)
+    }
+
+    #[test]
+    fn a_refusal_is_heard_even_if_the_service_hung_up_first() {
+        let (here, mut there) = UnixStream::pair().expect("pair");
+        Report::Forbidden.write(&mut there).expect("write");
+        drop(there);
+        let mut service = Service::new(here).expect("connected");
+        assert_eq!(service.ask(&Request::Profile(Profile::Eco)), Err(FORBIDDEN.to_owned()));
     }
 
     #[test]

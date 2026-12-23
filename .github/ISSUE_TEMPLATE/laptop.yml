@@ -1,0 +1,40 @@
+name: My laptop
+description: What works on your model and what does not. This helps everybody who has the same one.
+title: "Laptop: "
+labels: [laptop]
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Settings → About → Copy details, and paste it here. It has no serial numbers.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What have you seen working?
+      description: Leave out what you have not tried. The checks on the laptop in docs/hardware-checklist.md show how, with the harmless steps first.
+      options:
+        - label: "Temperatures and fan speeds are plausible"
+        - label: "Eco, Balanced and Performance"
+        - label: "The keyboard's four zones have the colours the window shows, in the same places"
+        - label: "Brightness, and the light goes off"
+        - label: "The fans follow Maximum, and go back with Automatic"
+        - label: "The fans follow a fixed speed"
+        - label: "Graphics power"
+        - label: "The battery stops charging at the limit, and charges again without one"
+        - label: "The OMEN key opens omenhub"
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What does not work, or looks wrong?
+  - type: dropdown
+    id: keyboard
+    attributes:
+      label: The keyboard has
+      options:
+        - four zones, or one colour for all keys
+        - a light of its own for each key
+        - no light

@@ -26,7 +26,7 @@ The window cannot reach the service.
 |---|---|
 | the service is not installed | Install the package. Running `omenhub` from the source directory alone only shows readings. |
 | until the omenhub service runs | Press *Start service*, or run `sudo systemctl start omenhubd`. To have it after every restart, switch on *Settings → Start with the laptop*. |
-| your account is not one of the administrators | `sudo usermod -aG wheel <name>`, then log in again. This also lets the account use `sudo` on most systems. |
+| only whoever is logged in at the laptop itself may change how it runs | You are connected from elsewhere, or somebody else has the screen. To let an account in from anywhere, run `sudo groupadd -f omenhub` and `sudo usermod -aG omenhub <name>`, then log in again. Without logind (systemd or elogind) nobody can tell who sits at the laptop, and this is the way for everybody. |
 
 ## "The kernel module is not loaded"
 
@@ -34,9 +34,10 @@ The window says why.
 
 | Reason | Do this |
 |---|---|
-| The headers of the kernel are not installed | Install the package that belongs to your kernel, `linux-headers` or one with a similar name. Then restart. |
+| The headers of the kernel are not installed | Install the package that the window names. If there is none for the kernel that runs, your system has been updated since the last start: restart first. |
+| It has to be built on this laptop | Install the compiler and the tools that the window names, then restart. |
 | It could not be built | `/var/lib/omenhub-module/build.log` has the compiler's words. A new kernel may have changed something the module uses. |
-| Secure Boot only lets signed modules in | Sign the module with your own key, or switch Secure Boot off in the BIOS. |
+| Secure Boot only lets modules in that are signed | See [Secure Boot](#secure-boot). |
 | This is not an OMEN or Victus laptop | The module is written for these and stays out of all others. |
 | The mark that keeps a crash from repeating could not be written | The disk is full or can only be read. Without that mark the module is not loaded. |
 | The laptop went down within a minute | Look at `journalctl -b -1 -k` first. To try again, delete `/var/lib/omenhub-module/loading` and restart. |
@@ -46,6 +47,24 @@ After you fixed it, this loads the module without a restart:
 ```bash
 sudo systemctl restart omenhub-module.service
 ```
+
+### Secure Boot
+
+With Secure Boot the kernel takes only modules that are signed with a key the laptop knows. If your
+system has made such a key for other modules, as Ubuntu, Debian and Fedora do for the NVIDIA driver,
+omenhub signs with that one and you will not notice anything. If not, it makes its own, which only root
+can read and which is good for kernel modules and nothing else. The laptop has to be told about it
+once, by you and not by a program:
+
+```bash
+sudo mokutil --import /var/lib/omenhub-module/omenhub.der
+```
+
+Choose any password; it is used once. Restart, pick *Enroll MOK* on the blue screen that comes up, then
+*Continue* and *Yes*, and type the password. If the screen does not come up, your boot loader does not
+use *shim*. Then Secure Boot has to be switched off in the BIOS, or omenhub shows readings only.
+
+To take the key back later: `sudo mokutil --delete /var/lib/omenhub-module/omenhub.der`.
 
 ## "Not tried on this model yet"
 

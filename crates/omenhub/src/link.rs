@@ -14,7 +14,7 @@ use omen_core::wire::{Report, Request};
 use omen_core::{Mux, Profile, Settings};
 use rune::Waker;
 
-use crate::desktop::installed;
+use crate::desktop::Init;
 
 /// How long to leave an absent service alone before the next look.
 const RETRY: Duration = Duration::from_secs(2);
@@ -30,7 +30,7 @@ pub enum Absence {
     Missing,
     /// It is installed but does not run.
     Stopped,
-    /// Its socket is for administrators.
+    /// It does not talk to this user.
     Forbidden,
 }
 
@@ -103,14 +103,16 @@ impl Link {
 
             let absence = match UnixStream::connect(socket) {
                 Ok(stream) => {
-                    said = None;
-                    if !tell(News::Connected) || !self.listen(stream, &tell) {
-                        return;
+                    let mut met = false;
+                    let first = |n: News| (std::mem::replace(&mut met, true) || tell(News::Connected)) && tell(n);
+                    let Some(absence) = self.listen(stream, first) else { return };
+                    if met {
+                        said = None;
                     }
-                    Absence::Stopped
+                    absence
                 }
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => Absence::Forbidden,
-                Err(e) if e.kind() == ErrorKind::NotFound && !installed(Path::new("/")) => Absence::Missing,
+                Err(e) if e.kind() == ErrorKind::NotFound && Init::find(Path::new("/")).is_none() => Absence::Missing,
                 Err(_) => Absence::Stopped,
             };
             let shared = self.lock();
@@ -125,22 +127,27 @@ impl Link {
         }
     }
 
-    /// Passes on what the service says until the connection ends. False once nobody listens.
-    fn listen(&self, stream: UnixStream, tell: &impl Fn(News) -> bool) -> bool {
+    /// Passes on what the service says until the connection ends, and returns why it did, or `None`
+    /// once nobody listens.
+    fn listen(&self, stream: UnixStream, mut tell: impl FnMut(News) -> bool) -> Option<Absence> {
         let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-        let Ok(mut writer) = stream.try_clone() else { return true };
-        if Request::Watch.write(&mut writer).is_err() {
-            return true;
-        }
+        let Ok(mut writer) = stream.try_clone() else { return Some(Absence::Stopped) };
+        // If the service has hung up already, it may have said why.
+        let _ = Request::Watch.write(&mut writer);
         self.lock().stream = Some(writer);
         let mut reader = BufReader::new(stream);
-        while let Ok(Some(report)) = Report::read(&mut reader) {
+        let end = loop {
+            let report = match Report::read(&mut reader) {
+                Ok(Some(Report::Forbidden)) => break Absence::Forbidden,
+                Ok(Some(report)) => report,
+                Ok(None) | Err(_) => break Absence::Stopped,
+            };
             if !tell(News::Report(report)) {
-                return false;
+                return None;
             }
-        }
+        };
         self.lock().stream = None;
-        true
+        Some(end)
     }
 }
 
@@ -292,12 +299,39 @@ mod tests {
 
         // Shown again, and then the service goes away.
         link.run(true);
-        let (server, _) = listener.accept().expect("accept again");
+        let (mut server, _) = listener.accept().expect("accept again");
+        Report::Done(Ok(())).write(&mut server).expect("write");
         assert_eq!(hear(&rx), News::Connected);
+        assert_eq!(hear(&rx), News::Report(Report::Done(Ok(()))));
         drop(listener);
         std::fs::remove_file(&path).expect("remove");
         drop(server);
         assert_eq!(hear(&rx), News::Lost(Absence::Stopped));
+    }
+
+    #[test]
+    fn whoever_may_not_use_the_service_hears_it_once_and_is_let_in_later() {
+        let (path, link, rx) = start("forbidden");
+        let listener = UnixListener::bind(&path).expect("bind");
+        link.run(true);
+        for _ in 0..2 {
+            let (mut server, _) = listener.accept().expect("accept");
+            Report::Forbidden.write(&mut server).expect("write");
+        }
+        assert_eq!(hear(&rx), News::Lost(Absence::Forbidden), "and never that it was connected");
+        let (mut server, _) = listener.accept().expect("accept");
+        Report::Done(Ok(())).write(&mut server).expect("write");
+        assert_eq!(hear(&rx), News::Connected);
+        assert_eq!(hear(&rx), News::Report(Report::Done(Ok(()))));
+        std::fs::remove_file(&path).expect("remove");
+    }
+
+    #[test]
+    fn a_refusal_is_heard_even_if_the_service_hung_up_first() {
+        let (here, mut there) = UnixStream::pair().expect("pair");
+        Report::Forbidden.write(&mut there).expect("write");
+        drop(there);
+        assert_eq!(Link::default().listen(here, |news| panic!("{news:?}")), Some(Absence::Forbidden));
     }
 
     #[test]

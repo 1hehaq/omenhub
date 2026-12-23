@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+[ -d /run/systemd/system ] || exit 0
+systemctl daemon-reload
+if [ "$1" = configure ] && [ -n "$2" ]; then
+  # An update. What did not run before does not run now.
+  systemctl try-restart omenhub-module.service omenhubd.service || true
+else
+  echo 'Open omenhub and press "Start service", or run: sudo systemctl start omenhubd'
+fi
