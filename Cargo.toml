@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/omenhub"]
+members = ["crates/omen-core", "crates/omenhub"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,3 +14,14 @@ license = "MIT"
 rune = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "d2a013388cea7e5d9e11986ecf7d385a30f89bba" }
+
+omen-core = { path = "crates/omen-core" }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+todo = "deny"
+dbg_macro = "deny"

@@ -1,0 +1,247 @@
+use std::fmt::Display;
+use std::str::FromStr;
+
+use crate::Profile;
+use crate::settings::choices;
+use crate::text::{Writer, pairs, parse_yes_no, yes_no};
+
+choices! {
+    /// Which GPU the panel is wired to.
+    Mux {
+        /// The integrated GPU drives the panel; the NVIDIA GPU renders on demand and can sleep.
+        Hybrid = "hybrid",
+        /// The NVIDIA GPU drives the panel directly.
+        Discrete = "discrete",
+    }
+}
+
+choices! {
+    /// What the fan engine is doing, and why.
+    FanState {
+        /// The firmware is in charge.
+        Firmware = "firmware",
+        /// Following the temperature curves.
+        Curve = "curve",
+        /// Holding the speeds the user set.
+        Manual = "manual",
+        /// Full speed, by choice.
+        Max = "max",
+        /// Running faster than asked because the chip is hot.
+        HeatFloor = "heat-floor",
+        /// Full speed, forced by the thermal guard.
+        Guard = "guard",
+        /// Handed back to the firmware because a sensor, a fan or a write failed.
+        Fallback = "fallback",
+    }
+}
+
+/// What this machine lets the service control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Caps {
+    pub profile: bool,
+    pub fans: bool,
+    pub lighting: bool,
+    pub cpu_limit: bool,
+    pub gpu_boost: bool,
+    pub charge: bool,
+    pub mux: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuSample {
+    /// °C
+    pub temp: Option<u8>,
+    /// Percent of the last second any kernel or shader was running.
+    pub load: Option<u8>,
+    pub watts: Option<f32>,
+    pub watt_limit: Option<f32>,
+    pub clock_mhz: Option<u16>,
+    pub memory_used_mb: Option<u32>,
+    pub memory_total_mb: Option<u32>,
+}
+
+/// The NVIDIA GPU, as far as it can be known without waking it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Gpu {
+    /// There is none, or its driver is not loaded.
+    #[default]
+    Absent,
+    /// Powered off by runtime power management.
+    Asleep,
+    Awake(GpuSample),
+}
+
+/// One report from the service.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    /// The service's version.
+    pub version: String,
+    pub board: String,
+    /// Whether the omenhub kernel module is loaded and bound.
+    pub module: bool,
+    pub caps: Caps,
+    pub profile: Option<Profile>,
+    pub fan_state: Option<FanState>,
+    /// The speeds the service is asking for; `None` while the firmware decides.
+    pub fan_target: Option<[u16; 2]>,
+    /// CPU package power, which only root may read.
+    pub cpu_watts: Option<f32>,
+    pub gpu: Gpu,
+    pub mux: Option<Mux>,
+    /// A graphics switch that takes effect at the next start.
+    pub mux_next: Option<Mux>,
+    /// Whether the firmware is holding the battery from charging.
+    pub charge_held: Option<bool>,
+    /// Something the user should know now.
+    pub alert: Option<String>,
+}
+
+impl Status {
+    pub fn to_text(&self) -> String {
+        let mut w = Writer::default();
+        w.put("version", &self.version);
+        w.put("board", &self.board);
+        w.put("module", yes_no(self.module));
+        for (name, on) in self.caps.named() {
+            w.put(format_args!("can.{name}"), yes_no(on));
+        }
+        w.put_some("profile", self.profile);
+        w.put_some("fan.state", self.fan_state);
+        w.put_some("fan.target", self.fan_target.map(|t| format!("{} {}", t[0], t[1])));
+        w.put_some("cpu.watts", self.cpu_watts.map(|v| format!("{v:.1}")));
+        match &self.gpu {
+            Gpu::Absent => w.put("gpu", "absent"),
+            Gpu::Asleep => w.put("gpu", "asleep"),
+            Gpu::Awake(g) => {
+                w.put("gpu", "awake");
+                w.put_some("gpu.temp", g.temp);
+                w.put_some("gpu.load", g.load);
+                w.put_some("gpu.watts", g.watts.map(|v| format!("{v:.1}")));
+                w.put_some("gpu.watt_limit", g.watt_limit.map(|v| format!("{v:.1}")));
+                w.put_some("gpu.clock", g.clock_mhz);
+                w.put_some("gpu.memory_used", g.memory_used_mb);
+                w.put_some("gpu.memory_total", g.memory_total_mb);
+            }
+        }
+        w.put_some("mux", self.mux);
+        w.put_some("mux.next", self.mux_next);
+        w.put_some("charge.held", self.charge_held.map(yes_no));
+        w.put_some("alert", self.alert.as_ref());
+        w.finish()
+    }
+
+    /// Reads a report. Unknown keys are skipped, so an app can talk to a newer service.
+    pub fn parse(text: &str) -> Result<Status, String> {
+        let mut s = Status::default();
+        let mut gpu = GpuSample::default();
+        let mut gpu_awake = false;
+        for (key, value) in pairs(text) {
+            match key {
+                "version" => value.clone_into(&mut s.version),
+                "board" => value.clone_into(&mut s.board),
+                "module" => s.module = parse_yes_no(value)?,
+                "profile" => s.profile = Some(value.parse()?),
+                "fan.state" => s.fan_state = Some(value.parse()?),
+                "fan.target" => s.fan_target = Some(two(value)?),
+                "cpu.watts" => s.cpu_watts = Some(number(value)?),
+                "gpu" => match value {
+                    "awake" => gpu_awake = true,
+                    "asleep" => s.gpu = Gpu::Asleep,
+                    _ => s.gpu = Gpu::Absent,
+                },
+                "gpu.temp" => gpu.temp = Some(number(value)?),
+                "gpu.load" => gpu.load = Some(number(value)?),
+                "gpu.watts" => gpu.watts = Some(number(value)?),
+                "gpu.watt_limit" => gpu.watt_limit = Some(number(value)?),
+                "gpu.clock" => gpu.clock_mhz = Some(number(value)?),
+                "gpu.memory_used" => gpu.memory_used_mb = Some(number(value)?),
+                "gpu.memory_total" => gpu.memory_total_mb = Some(number(value)?),
+                "mux" => s.mux = Some(value.parse()?),
+                "mux.next" => s.mux_next = Some(value.parse()?),
+                "charge.held" => s.charge_held = Some(parse_yes_no(value)?),
+                "alert" => s.alert = Some(value.to_owned()),
+                _ => {
+                    if let Some(name) = key.strip_prefix("can.") {
+                        s.caps.set(name, parse_yes_no(value)?);
+                    }
+                }
+            }
+        }
+        if gpu_awake {
+            s.gpu = Gpu::Awake(gpu);
+        }
+        Ok(s)
+    }
+}
+
+impl Caps {
+    fn named(&self) -> [(&'static str, bool); 7] {
+        [
+            ("profile", self.profile),
+            ("fans", self.fans),
+            ("lighting", self.lighting),
+            ("cpu_limit", self.cpu_limit),
+            ("gpu_boost", self.gpu_boost),
+            ("charge", self.charge),
+            ("mux", self.mux),
+        ]
+    }
+
+    fn set(&mut self, name: &str, on: bool) {
+        match name {
+            "profile" => self.profile = on,
+            "fans" => self.fans = on,
+            "lighting" => self.lighting = on,
+            "cpu_limit" => self.cpu_limit = on,
+            "gpu_boost" => self.gpu_boost = on,
+            "charge" => self.charge = on,
+            "mux" => self.mux = on,
+            _ => {}
+        }
+    }
+}
+
+fn number<T: FromStr>(value: &str) -> Result<T, String>
+where
+    T::Err: Display,
+{
+    value.parse().map_err(|e| format!("\"{value}\": {e}"))
+}
+
+fn two(value: &str) -> Result<[u16; 2], String> {
+    let v: Result<Vec<u16>, String> = value.split_whitespace().map(number).collect();
+    v?.try_into().map_err(|_| format!("\"{value}\" is not two numbers"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_round_trips() {
+        let full = Status {
+            version: "0.1.0".into(),
+            board: "8BCD".into(),
+            module: true,
+            caps: Caps { profile: true, fans: true, lighting: true, mux: true, ..Caps::default() },
+            profile: Some(Profile::Performance),
+            fan_state: Some(FanState::HeatFloor),
+            fan_target: Some([4500, 3700]),
+            cpu_watts: Some(41.5),
+            gpu: Gpu::Awake(GpuSample { temp: Some(61), load: Some(97), watts: Some(78.2), ..GpuSample::default() }),
+            mux: Some(Mux::Hybrid),
+            mux_next: Some(Mux::Discrete),
+            charge_held: Some(false),
+            alert: Some("The CPU fan stopped".into()),
+        };
+        for s in [Status::default(), Status { gpu: Gpu::Asleep, ..Status::default() }, full] {
+            assert_eq!(Status::parse(&s.to_text()), Ok(s));
+        }
+    }
+
+    #[test]
+    fn a_newer_service_can_say_more() {
+        let s = Status::parse("can.teleport = yes\nwarp = 9\ncan.fans = yes\n").expect("valid");
+        assert_eq!(s.caps, Caps { fans: true, ..Caps::default() });
+    }
+}
