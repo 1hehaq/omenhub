@@ -123,8 +123,8 @@ pub fn run(service: &mut Service, queue: &Receiver<Event>, events: &SyncSender<E
                     let watch = matches!(request, Ok(Request::Watch));
                     let result = request.and_then(|r| serve(service, now(), r));
                     if let Some(client) = clients.iter_mut().find(|c| c.id == id) {
-                        if watch && client.seen.is_none() {
-                            // A status nobody has, so that the first one is always news.
+                        if watch {
+                            // A status nobody has, so that whoever asks is always told.
                             client.seen = Some((None, Status::default()));
                         }
                         if client.send(&Report::Done(result)).is_err() {
@@ -318,6 +318,18 @@ mod tests {
         while a.hear() != Report::Settings(settings.clone()) {}
         assert_eq!(Friend::new(&rig.socket).ask(&Request::Profile(Profile::Eco)), Ok(()));
         a.hear_status(|s| s.profile == Some(Profile::Eco));
+    }
+
+    #[test]
+    fn who_asks_again_is_told_everything_again() {
+        let rig = Rig::new();
+        let mut a = Friend::new(&rig.socket);
+        a.ask(&Request::Watch).expect("ok");
+        a.hear_status(|_| true);
+        // Nothing has changed since, so without asking there would be no news.
+        a.ask(&Request::Watch).expect("ok");
+        assert_eq!(a.hear(), Report::Settings(Settings::default()));
+        a.hear_status(|s| s.board == "8BCD");
     }
 
     #[test]

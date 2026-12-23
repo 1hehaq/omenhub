@@ -149,8 +149,8 @@ Safety rules, enforced in the service whatever the client sends. Rules 2 and 3 a
 manual: in Auto the firmware decides, and Max has nothing above it.
 
 1. **Floor 2000 rpm.** Level 0 can stop the fans, so nothing in omenhub can write it.
-2. **Heat overrides quiet.** Above 85 °C curve and manual modes run at least 4500 rpm.
-3. **Guard.** 95 °C for 10 s forces Max until the CPU stays under 85 °C for 30 s.
+2. **Heat overrides quiet.** From 85 °C on either chip, curve and manual modes run at least 4500 rpm.
+3. **Guard.** 95 °C for 10 s forces Max until both chips stay under 85 °C for 30 s.
 4. **Blind means firmware.** After three failed temperature reads the fans go back to the
    firmware, which has sensors of its own, with a visible alert.
 5. **Stopped means Max.** A fan reading 0 rpm for 10 s, or three failed writes, asks for full

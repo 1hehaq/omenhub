@@ -108,6 +108,13 @@ is "a new version gets a new chance" called insmod
 is "and the old note is gone" not test -e "$top/run/note"
 
 fresh
+restart
+mkdir "$top/state/loading"
+is "a disk that takes no mark does not fail the start" restart
+is "but nothing is loaded without one" not called insmod
+is "and that is noted" notes "could not be written"
+
+fresh
 rm "$top/kernels/6.1-test/build/Makefile"
 is "missing headers do not fail the start" restart
 is "but are noted" notes "headers of the kernel 6.1-test"

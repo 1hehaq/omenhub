@@ -90,7 +90,7 @@ impl Page {
 /// Whether there is a service to ask for things.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Service {
-    /// Nothing heard yet, or not the settings.
+    /// Nothing heard yet, or not everything.
     #[default]
     Calling,
     Here,
@@ -156,6 +156,8 @@ pub struct App {
     /// Something started by a button is still running.
     pub busy: bool,
     pub service: Service,
+    /// Whether this connection has told the settings.
+    told: bool,
     pub status: Status,
     pub settings: Settings,
     /// Why the last request was refused, until it is dismissed.
@@ -210,6 +212,7 @@ impl App {
             asking: None,
             busy: false,
             service: Service::default(),
+            told: false,
             status: Status::default(),
             settings: Settings::default(),
             trouble: None,
@@ -288,11 +291,12 @@ impl App {
     /// Lights the drawn keyboard as the real one is lit now. How long until its next frame, if
     /// it moves.
     pub fn animate(&mut self) -> Option<Duration> {
-        let Some(light) = self.settings.lighting else {
+        let light = self.settings.lighting;
+        if !light.control {
             // What the firmware shows by itself is not known here.
             self.keyboard.show(Default::default(), 0.0);
             return None;
-        };
+        }
         if (self.effect.0, self.effect.1) != (light.effect, light.speed) {
             self.effect = (light.effect, light.speed, Instant::now());
         }
@@ -340,18 +344,19 @@ impl App {
         match news {
             News::Connected => {
                 self.service = Service::Calling;
+                self.told = false;
                 self.outbox.connected();
                 self.feed.alone(false);
             }
             News::Lost(absence) => {
                 self.service = Service::Absent(absence);
+                self.editing = false;
                 self.status = Status::default();
                 self.now.chassis = None;
                 self.feed.alone(true);
             }
             News::Report(Report::Settings(settings)) => {
-                // Not before: a change sends all settings, so it has to start from the saved ones.
-                self.service = Service::Here;
+                self.told = true;
                 // While something of ours is on its way, theirs is the older one.
                 if !self.outbox.is_ahead() && !self.editing && self.settings != settings {
                     self.settings = settings;
@@ -360,6 +365,11 @@ impl App {
                 }
             }
             News::Report(Report::Status(status)) => {
+                // Not without the settings: a change sends all of them, so it has to start from the
+                // saved ones.
+                if self.told {
+                    self.service = Service::Here;
+                }
                 self.now.fan_rpm = status.fan_rpm;
                 self.now.gpu = status.gpu;
                 self.now.chassis = status.chassis;
@@ -369,7 +379,7 @@ impl App {
                 self.outbox.answered();
                 if let Err(why) = result {
                     self.trouble = Some(why);
-                    // Theirs is right now, so ask for it.
+                    // What the page shows did not happen.
                     self.outbox.put(Request::Watch);
                 }
                 self.flush();
@@ -452,7 +462,7 @@ impl App {
     /// Lets the colour picker show the colour of its zone, whoever set it. If it does already it is
     /// left alone, because it knows a hue that black and grey have none of.
     fn show_color(&mut self) {
-        let color = pages::zone_color(&self.settings.lighting.unwrap_or_default(), self.zone);
+        let color = pages::zone_color(&self.settings.lighting, self.zone);
         let color = [color.r, color.g, color.b];
         if self.hsv.to_srgb8() != color {
             self.hsv = Hsv::from_srgb8(color).keep_hue(self.hsv);
@@ -615,8 +625,16 @@ mod tests {
         s
     }
 
+    /// Everything is known.
+    fn served(settings: Settings) -> App {
+        let mut s = connected();
+        s.hear(News::Report(Report::Settings(settings)));
+        s.hear(News::Report(Report::Status(Status { profile: Some(Profile::Eco), ..Status::default() })));
+        s
+    }
+
     fn lit(color: Rgb) -> Settings {
-        Settings { lighting: Some(Lighting { colors: [color; 4], ..Lighting::default() }), ..Settings::default() }
+        Settings { lighting: Lighting { control: true, colors: [color; 4], ..Lighting::default() }, ..Settings::default() }
     }
 
     fn picked(s: &App) -> Rgb {
@@ -626,12 +644,10 @@ mod tests {
 
     #[test]
     fn the_colour_picker_shows_the_colour_the_keyboard_has() {
-        let mut s = connected();
-        s.hear(News::Report(Report::Settings(lit(GREEN))));
+        let mut s = served(lit(GREEN));
         assert_eq!(picked(&s), GREEN, "from the service");
-        s.change(|settings| settings.lighting = None);
-        s.change(|settings| settings.lighting = Some(Lighting::default()));
-        assert_eq!(picked(&s), Lighting::default().colors[Zone::Left as usize], "switched off and on");
+        s.change(|settings| settings.lighting = Lighting::default());
+        assert_eq!(picked(&s), Lighting::default().colors[Zone::Left as usize], "from a ready-made set");
     }
 
     #[test]
@@ -648,14 +664,41 @@ mod tests {
         let mut s = connected();
         assert_ne!(s.service, Service::Here, "a change now would replace them all with the defaults");
         s.hear(News::Report(Report::Settings(lit(GREEN))));
+        s.hear(News::Report(Report::Status(Status { module: true, ..Status::default() })));
         assert_eq!(s.service, Service::Here);
         s.change(|settings| settings.battery.limit = Some(80));
         assert_eq!(s.settings.lighting, lit(GREEN).lighting);
     }
 
     #[test]
-    fn what_a_hand_is_moving_does_not_jump_back() {
+    fn nothing_is_said_to_be_missing_before_the_status_is_known() {
         let mut s = connected();
+        s.hear(News::Report(Report::Settings(Settings::default())));
+        assert_ne!(s.service, Service::Here, "the page would say that there is no module");
+    }
+
+    #[test]
+    fn after_a_refusal_the_window_asks_how_things_really_are() {
+        let mut s = served(Settings::default());
+        s.ask(Request::Profile(Profile::Performance));
+        assert!(s.hear(News::Report(Report::Done(Err("no".into())))), "the page says so");
+        assert!(s.outbox.is_ahead(), "nothing was asked");
+    }
+
+    #[test]
+    fn a_drag_that_the_service_did_not_survive_is_forgotten() {
+        let mut s = served(lit(GREEN));
+        s.edit(|settings| settings.battery.limit = Some(70));
+        s.hear(News::Lost(Absence::Stopped));
+        s.hear(News::Connected);
+        s.hear(News::Report(Report::Done(Ok(()))));
+        s.hear(News::Report(Report::Settings(lit(GREEN))));
+        assert_eq!(s.settings, lit(GREEN), "the next change would send the rest of it");
+    }
+
+    #[test]
+    fn what_a_hand_is_moving_does_not_jump_back() {
+        let mut s = served(Settings::default());
         s.edit(|settings| *settings = lit(GREEN));
         assert!(!s.hear(News::Report(Report::Settings(Settings::default()))));
         assert_eq!(s.settings, lit(GREEN));

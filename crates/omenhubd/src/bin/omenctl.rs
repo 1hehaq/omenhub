@@ -87,7 +87,8 @@ fn change(mut settings: Settings, profile: Option<Profile>, words: &[&str]) -> R
         Ok::<(), String>(())
     };
     let light = |s: &mut Settings, change: &dyn Fn(&mut Lighting)| {
-        change(s.lighting.get_or_insert_default());
+        s.lighting.control = true;
+        change(&mut s.lighting);
     };
     match words {
         ["fan", mode] if mode.parse::<FanMode>().is_ok_and(|m| m != FanMode::Manual) => {
@@ -105,7 +106,7 @@ fn change(mut settings: Settings, profile: Option<Profile>, words: &[&str]) -> R
             let boost = boost.parse()?;
             tuning(&mut settings, &|t| t.gpu_boost = boost)?;
         }
-        ["light", "release"] => settings.lighting = None,
+        ["light", "release"] => settings.lighting.control = false,
         ["light", "brightness", percent] => {
             let percent = number(percent.trim_end_matches('%'))?;
             light(&mut settings, &|l| l.brightness = percent);
@@ -160,7 +161,7 @@ impl Service {
         let path = std::env::var_os("OMENHUB_SOCKET").map_or_else(|| PathBuf::from(SOCKET), PathBuf::from);
         let stream = UnixStream::connect(&path).map_err(|e| match e.kind() {
             ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
-                "omenhubd is not running; start it with: sudo systemctl enable --now omenhubd".to_owned()
+                "omenhubd is not running; start it with: sudo systemctl start omenhubd".to_owned()
             }
             ErrorKind::PermissionDenied => "only administrators (group wheel) may use omenhubd".to_owned(),
             _ => format!("{}: {e}", path.display()),
@@ -277,13 +278,14 @@ fn describe(machine: &Machine, sample: &Sample, state: Option<&(Settings, Status
         Some(FanState::Curve) => "following the curve",
         Some(FanState::Manual) => "at a fixed speed",
         Some(FanState::Max) => "at full speed",
-        Some(FanState::HeatFloor) => "raised because the CPU is hot",
-        Some(FanState::Guard) => "at full speed because the CPU is too hot",
+        Some(FanState::HeatFloor) => "raised because a chip is hot",
+        Some(FanState::Guard) => "at full speed because a chip is too hot",
         Some(FanState::Fallback) => "in a safe mode after a failure",
     };
     let speeds = status.fan_rpm.map_or(String::new(), |[cpu, gpu]| format!("CPU {cpu} rpm, GPU {gpu} rpm, "));
     line("Fans", format!("{speeds}{why}"));
-    if let Some(light) = settings.lighting.filter(|_| status.caps.lighting) {
+    let light = &settings.lighting;
+    if light.control && status.caps.lighting {
         line("Keyboard", format!("{}, brightness {} %", light.effect, light.brightness));
     }
     if let Some(battery) = &sample.battery {
@@ -374,12 +376,23 @@ mod tests {
         assert_eq!(after("charge 80%").expect("valid").battery.limit, Some(80));
         assert_eq!(after("charge off").expect("valid").battery.limit, None);
 
-        let light = after("light static FF0000 00FF00 0000FF FFFFFF").expect("valid").lighting.expect("light");
+        let light = after("light static FF0000 00FF00 0000FF FFFFFF").expect("valid").lighting;
         assert_eq!(light.colors[Zone::Left as usize], Rgb::new(255, 0, 0));
         assert_eq!(light.colors[Zone::Wasd as usize], Rgb::new(0, 255, 0));
         assert_eq!(light.colors[Zone::Right as usize], Rgb::WHITE);
-        let light = after("light brightness 40").expect("valid").lighting.expect("light");
+        let light = after("light brightness 40").expect("valid").lighting;
         assert_eq!((light.brightness, light.effect), (40, Effect::Static));
+    }
+
+    #[test]
+    fn a_light_that_was_let_go_comes_back_as_it_was() {
+        let mut s = after("light wave 20C040").expect("valid");
+        for command in ["light release", "light speed 7"] {
+            let words: Vec<&str> = command.split(' ').collect();
+            s = change(s, None, &words).expect(command);
+            assert!(s.to_text().contains("light.colors = 20C040 20C040 20C040 20C040"), "after {command}: {}", s.to_text());
+        }
+        assert!(s.to_text().contains("light.effect = wave"), "{}", s.to_text());
     }
 
     #[test]

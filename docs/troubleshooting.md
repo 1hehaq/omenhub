@@ -38,6 +38,7 @@ The window says why.
 | It could not be built | `/var/lib/omenhub-module/build.log` has the compiler's words. A new kernel may have changed something the module uses. |
 | Secure Boot only lets signed modules in | Sign the module with your own key, or switch Secure Boot off in the BIOS. |
 | This laptop's mainboard is not one it knows | The module is written for the OMEN 16-xd0xxx, mainboard `8BCD`. Others use the same commands with other meanings, so it stays out. |
+| The mark that keeps a crash from repeating could not be written | The disk is full or can only be read. Without that mark the module is not loaded. |
 | The laptop went down within a minute | Look at `journalctl -b -1 -k` first. To try again, delete `/var/lib/omenhub-module/loading` and restart. |
 
 After you fixed it, this loads the module without a restart:

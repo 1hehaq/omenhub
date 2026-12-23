@@ -13,6 +13,7 @@ use rune::{
 use super::chart::dot;
 use crate::app::App;
 use crate::history::{History, Series};
+use crate::pages::can;
 use crate::theme::{Look, NUMBER_MEDIUM, TICK};
 
 const HEIGHT: f32 = 264.0;
@@ -71,7 +72,11 @@ fn curve_mut(tuning: &mut Tuning, fan: usize) -> &mut Curve {
 }
 
 /// Puts another curve in place of the one being edited; with `done` the service hears of it.
+/// Without anybody to follow it, the curve stays.
 fn put(s: &mut App, curve: Curve, done: bool) {
+    if !can(s, s.status.caps.fans) {
+        return;
+    }
     let (fan, profile) = (s.editor.fan, s.profile());
     s.edit(|settings| *curve_mut(settings.tuning_mut(profile), fan) = curve);
     if done {
@@ -337,6 +342,7 @@ mod tests {
     use omen_core::RPM_FLOOR;
 
     use super::*;
+    use crate::link::{Absence, News};
     use crate::scenes::sample;
 
     fn app() -> App {
@@ -400,6 +406,21 @@ mod tests {
         reset(&mut s);
         assert_eq!(*current(&s), before);
         assert!(is_builtin(&s, s.profile()));
+    }
+
+    #[test]
+    fn without_the_service_the_curve_stays_as_it_is() {
+        let mut s = app();
+        s.hear(News::Lost(Absence::Stopped));
+        let before = current(&s).clone();
+        for phase in [Phase::Down, Phase::Move, Phase::Up] {
+            drag(&mut s, 2, phase, [60.0, 60.0]);
+        }
+        insert(&mut s, 0.5);
+        for k in [Key::Up, Key::Delete] {
+            key(&mut s, 1, &KeyEvent { key: k, mods: Default::default() });
+        }
+        assert_eq!(*current(&s), before, "nobody is there to follow it");
     }
 
     #[test]

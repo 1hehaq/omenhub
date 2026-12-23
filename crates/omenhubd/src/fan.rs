@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use omen_core::{FanMode, FanState, HEAT_FLOOR, RPM_TOP, Tuning};
 
-/// Above this the fans never run slower than [`HOT_RPM`], whatever the curve or the user says.
+/// From here on the fans never run slower than [`HOT_RPM`], whatever the curve or the user says.
 const HOT: f32 = HEAT_FLOOR.0 as f32;
 const HOT_RPM: u16 = HEAT_FLOOR.1;
 
@@ -150,10 +150,12 @@ impl FanEngine {
         self.cpu = self.samples[0].push(reading.cpu);
         self.gpu = self.samples[1].push(reading.gpu);
 
-        if self.danger.lasted(self.cpu.is_some_and(|t| t >= DANGER), now, DANGER_FOR) {
+        let hottest = self.hottest();
+        if self.danger.lasted(hottest.is_some_and(|t| t >= DANGER), now, DANGER_FOR) {
             self.guard = true;
         }
-        if self.cool.lasted(self.cpu.is_some_and(|t| t < HOT), now, COOL_FOR) {
+        let cool = self.cpu.is_some() && hottest.is_some_and(|t| t < HOT);
+        if self.cool.lasted(cool, now, COOL_FOR) {
             self.guard = false;
         }
         // Speeds are never asked for below the floor, so a fan that stands still under them is
@@ -214,7 +216,7 @@ impl FanEngine {
                 _ => Decision { order: Order::Firmware, state: FanState::Fallback },
             };
         };
-        let floor = if self.cpu.is_some_and(|t| t > HOT) { HOT_RPM } else { 0 };
+        let floor = if self.hottest().is_some_and(|t| t >= HOT) { HOT_RPM } else { 0 };
         let target = wanted.map(|rpm| rpm.max(floor));
         let state = if target == wanted { state } else { FanState::HeatFloor };
         let mut speeds = [0; 2];
@@ -222,6 +224,11 @@ impl FanEngine {
             *speed = slew.step(now, target);
         }
         Decision { order: Order::Speeds(speeds), state }
+    }
+
+    /// The chips share their heat pipes, so one that is hot is enough.
+    fn hottest(&self) -> Option<f32> {
+        self.cpu.into_iter().chain(self.gpu).reduce(f32::max)
     }
 
     fn is_blind(&self) -> bool {
@@ -244,14 +251,13 @@ impl FanEngine {
         } else if self.failed {
             Some("The firmware refuses fan speeds, so full speed was requested. Choose a fan mode to try again.")
         } else if self.guard && ours {
-            Some("The CPU stayed above 95 °C. The fans run at full speed until it cools down.")
+            Some("The processor or the graphics chip stayed above 95 °C. The fans run at full speed until it is cool.")
         } else if self.is_blind() && ours {
             Some("The CPU temperature cannot be read, so the firmware controls the fans.")
         } else {
             None
         }
     }
-
 }
 
 const _: () = assert!(HOT_RPM <= RPM_TOP);
@@ -420,10 +426,32 @@ mod tests {
     fn heat_overrides_a_quiet_manual_speed() {
         let mut sim = Sim::new(FanMode::Manual);
         assert_eq!(sim.run(3), Decision { order: Order::Speeds([2000, 2200]), state: FanState::Manual });
-        sim.reading.cpu = Some(86.0);
+        sim.reading.cpu = Some(85.0);
         assert_eq!(sim.run(3), Decision { order: Order::Speeds([4500, 4500]), state: FanState::HeatFloor });
         sim.tuning.manual = [5000, 5000];
         assert_eq!(sim.run(3), Decision { order: Order::Speeds([5000, 5000]), state: FanState::Manual });
+    }
+
+    #[test]
+    fn a_hot_graphics_chip_counts_like_a_hot_cpu() {
+        let mut sim = Sim::new(FanMode::Manual);
+        sim.reading.gpu = Some(86.0);
+        assert_eq!(sim.run(3), Decision { order: Order::Speeds([4500, 4500]), state: FanState::HeatFloor });
+        sim.reading.gpu = Some(96.0);
+        assert_eq!(sim.run(14), Decision { order: Order::Max, state: FanState::Guard });
+        sim.reading.gpu = Some(88.0);
+        assert_eq!(sim.run(120).order, Order::Max, "cooler, but not cool");
+        sim.reading.gpu = None;
+        assert_eq!(sim.run(60), Decision { order: Order::Speeds([2000, 2200]), state: FanState::Manual }, "it sleeps");
+    }
+
+    #[test]
+    fn an_unknown_temperature_is_no_cool_one() {
+        let mut sim = Sim::new(FanMode::Curve);
+        sim.reading.cpu = Some(96.0);
+        assert_eq!(sim.run(15).state, FanState::Guard);
+        sim.reading = Reading { cpu: None, gpu: Some(50.0), rpm: Some([6200, 6200]) };
+        assert_eq!(sim.run(120).order, Order::Max);
     }
 
     #[test]

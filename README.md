@@ -93,8 +93,8 @@ battery back to the firmware first.
 ## What keeps the laptop safe
 
 - **The fans cannot be stopped.** Nothing in omenhub can ask for less than 2000 rpm.
-- **Heat wins.** From 85 °C the fans run at 4500 rpm or more, whatever you set. After ten seconds at
-  95 °C they run at full speed until the laptop has cooled down.
+- **Heat wins.** From 85 °C on either chip the fans run at 4500 rpm or more, whatever you set. After
+  ten seconds at 95 °C they run at full speed until the laptop has cooled down.
 - **A crash is harmless.** The firmware forgets a speed after two minutes, and the service has to
   repeat it. If omenhub dies, the fans go back to the firmware, first by a clean-up that systemd runs,
   and without that by themselves.

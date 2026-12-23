@@ -77,7 +77,10 @@ if [[ -d $loaded ]]; then
   rmmod omenhub || leave_out "An older version is in use and cannot be replaced before a restart."
 fi
 
-echo "$name" >"$mark" && sync "$mark" "$state"
+if ! { echo "$name" >"$mark" && sync "$mark" "$state"; }; then
+  rm -f "$mark"
+  leave_out "The mark that keeps a crash from repeating could not be written to $state."
+fi
 trap 'rm -f "$mark"; exit 0' TERM INT
 modprobe -q wmi
 if ! why=$(insmod "$module" 2>&1); then

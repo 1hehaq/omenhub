@@ -30,9 +30,11 @@ build() {
   cargo build --release --locked --offline
 }
 
+# What touches the laptop. The window's tests would need all of it compiled a second time, and are
+# part of "make check".
 check() {
   _top
-  cargo test --workspace --locked --offline
+  cargo test --release --locked --offline -p omen-core -p omen-hw -p omenhubd
   packaging/test-load-module
 }
 

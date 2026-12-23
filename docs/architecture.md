@@ -56,7 +56,7 @@ anything, so that every rule is tested with a simulated clock. `drive.rs` carrie
 | Rule | |
 |---|---|
 | Never below 2000 rpm | in the module, too |
-| 85 °C and above | at least 4500 rpm, whatever the curve or you say |
+| 85 °C and above, on either chip | at least 4500 rpm, whatever the curve or you say |
 | 95 °C for 10 seconds | full speed, until it has been below 85 °C for 30 seconds |
 | No temperature three times in a row | back to the firmware, which has sensors of its own |
 | A warm fan stands still for 10 seconds, or three writes fail | full speed and a warning |

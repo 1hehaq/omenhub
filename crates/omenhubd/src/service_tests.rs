@@ -91,7 +91,7 @@ fn manual(s: &mut Settings, profile: Profile, rpm: u16) {
 }
 
 fn light(effect: Effect) -> Lighting {
-    Lighting { effect, colors: [Rgb::new(10, 20, 30); 4], brightness: 80, ..Lighting::default() }
+    Lighting { control: true, effect, colors: [Rgb::new(10, 20, 30); 4], brightness: 80, ..Lighting::default() }
 }
 
 // ---- doing nothing ------------------------------------------------------------------------------
@@ -271,6 +271,16 @@ fn the_speed_reported_is_the_speed_sent() {
     assert_eq!(sim.service.status().fan_target, Some([2900, 2900]));
 }
 
+#[test]
+fn the_graphics_chip_is_watched_while_the_fans_are_driven_from_here() {
+    let modes = [(FanMode::Auto, false), (FanMode::Max, false), (FanMode::Curve, true), (FanMode::Manual, true)];
+    for (mode, looks) in modes {
+        let mut sim = Sim::new(&with(|s| s.tuning_mut(Profile::Balanced).fan_mode = mode));
+        sim.run(5);
+        assert_eq!(sim.service.status().gpu == Gpu::Asleep, looks, "in {mode}");
+    }
+}
+
 // ---- profiles -----------------------------------------------------------------------------------
 
 #[test]
@@ -412,7 +422,7 @@ fn the_keyboard_is_left_alone_until_it_is_asked_for() {
     let mut sim = Sim::new(&Settings::default());
     sim.run(60);
     assert_eq!(sim.writes(), Vec::<String>::new());
-    sim.apply(|s| s.lighting = Some(light(Effect::Static))).expect("applied");
+    sim.apply(|s| s.lighting = light(Effect::Static)).expect("applied");
     assert_eq!(sim.writes(), ["zone_colors=0A141E 0A141E 0A141E 0A141E", "brightness=80"]);
     sim.run(600);
     assert_eq!(sim.writes(), Vec::<String>::new(), "a still picture needs one write");
@@ -420,12 +430,12 @@ fn the_keyboard_is_left_alone_until_it_is_asked_for() {
 
 #[test]
 fn an_animation_runs_and_stops_when_dark() {
-    let mut sim = Sim::new(&with(|s| s.lighting = Some(light(Effect::Cycle))));
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Cycle)));
     sim.writes();
     sim.run(10);
     let frames = sim.writes().len();
     assert!((100..=320).contains(&frames), "{frames} frames in ten seconds");
-    sim.apply(|s| s.lighting.as_mut().expect("light").brightness = 0).expect("applied");
+    sim.apply(|s| s.lighting.brightness = 0).expect("applied");
     sim.writes();
     sim.wakeups = 0;
     sim.run(60);
@@ -435,7 +445,7 @@ fn an_animation_runs_and_stops_when_dark() {
 
 #[test]
 fn other_business_does_not_speed_up_an_animation() {
-    let mut sim = Sim::new(&with(|s| s.lighting = Some(light(Effect::Cycle))));
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Cycle)));
     sim.run(5);
     sim.writes();
     for _ in 0..100 {
@@ -450,7 +460,7 @@ fn a_keyboard_that_refuses_does_not_make_the_service_spin() {
     let f = Fixture::new();
     f.remove("/sys/devices/platform/omenhub/zone_colors");
     f.set("/sys/devices/platform/omenhub/zone_colors/file", "");
-    let mut sim = Sim::on(f, &with(|s| s.lighting = Some(light(Effect::Cycle))));
+    let mut sim = Sim::on(f, &with(|s| s.lighting = light(Effect::Cycle)));
     sim.run(10);
     assert!(sim.wakeups < 400, "{} wake-ups in ten seconds", sim.wakeups);
     assert!(sim.service.status().alert.is_some());
@@ -458,21 +468,48 @@ fn a_keyboard_that_refuses_does_not_make_the_service_spin() {
 
 #[test]
 fn brightness_keys_change_the_setting() {
-    let mut sim = Sim::new(&with(|s| s.lighting = Some(light(Effect::Static))));
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Static)));
     sim.run(5);
     sim.writes();
     sim.f.set(LED, "30");
     sim.change(Change::Backlight);
     sim.run(2);
-    assert_eq!(sim.service.settings().lighting.expect("light").brightness, 30);
+    assert_eq!(sim.service.settings().lighting.brightness, 30);
     assert_eq!(sim.writes(), Vec::<String>::new(), "it is what the keyboard already shows");
     let stored = Settings::parse(&sim.f.get("/state/settings")).expect("stored");
-    assert_eq!(stored.lighting.expect("light").brightness, 30);
+    assert_eq!(stored.lighting.brightness, 30);
+}
+
+#[test]
+fn a_light_that_is_let_go_stays_lit_and_is_taken_up_afresh() {
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Breathing)));
+    sim.run(7);
+    sim.writes();
+    sim.apply(|s| s.lighting.control = false).expect("applied");
+    assert_eq!(sim.writes(), ["zone_colors=0A141E 0A141E 0A141E 0A141E"], "it would stop at a dark frame");
+    sim.run(60);
+    assert_eq!(sim.writes(), Vec::<String>::new());
+    // Anybody may have changed it since, so what was written last says nothing.
+    sim.apply(|s| s.lighting = light(Effect::Static)).expect("applied");
+    assert_eq!(sim.writes(), ["zone_colors=0A141E 0A141E 0A141E 0A141E", "brightness=80"]);
+}
+
+#[test]
+fn a_keyboard_that_refused_is_forgiven_when_it_is_let_go() {
+    let f = Fixture::new();
+    f.remove("/sys/devices/platform/omenhub/zone_colors");
+    f.set("/sys/devices/platform/omenhub/zone_colors/file", "");
+    let mut sim = Sim::on(f, &with(|s| s.lighting = light(Effect::Cycle)));
+    sim.run(2);
+    assert!(sim.service.status().alert.is_some());
+    sim.apply(|s| s.lighting.control = false).expect("nothing is asked of it any more");
+    sim.run(2);
+    assert_eq!(sim.service.status().alert, None);
 }
 
 #[test]
 fn the_heat_light_follows_the_temperature_smoothly() {
-    let mut sim = Sim::new(&with(|s| s.lighting = Some(light(Effect::Temperature))));
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Temperature)));
     sim.run(20);
     let cool = sim.f.get("/sys/devices/platform/omenhub/zone_colors");
     sim.writes();
@@ -493,7 +530,7 @@ fn after_sleep_everything_is_sent_again() {
     let mut sim = Sim::new(&with(|s| {
         manual(s, Profile::Balanced, 3000);
         s.tuning_mut(Profile::Balanced).cpu_limit = Some(50);
-        s.lighting = Some(light(Effect::Static));
+        s.lighting = light(Effect::Static);
     }));
     sim.run(5);
     sim.writes();
@@ -540,7 +577,7 @@ fn stopping_leaves_the_profiles_own_limits_behind() {
 
 #[test]
 fn an_animation_does_not_stop_in_the_dark() {
-    let mut sim = Sim::new(&with(|s| s.lighting = Some(light(Effect::Breathing))));
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Breathing)));
     sim.run(7);
     sim.writes();
     sim.service.stop(false);
@@ -591,13 +628,13 @@ fn settings_are_stored_once_the_dragging_stops() {
     let mut sim = Sim::new(&Settings::default());
     let stored = sim.f.get("/state/settings");
     for brightness in 1..=50 {
-        sim.apply(|s| s.lighting = Some(Lighting { brightness, ..light(Effect::Static) })).expect("applied");
+        sim.apply(|s| s.lighting = Lighting { brightness, ..light(Effect::Static) }).expect("applied");
         sim.now += Duration::from_millis(16);
     }
     assert_eq!(sim.f.get("/state/settings"), stored, "written while still changing");
     sim.run(3);
     let after = Settings::parse(&sim.f.get("/state/settings")).expect("stored");
-    assert_eq!(after.lighting.expect("light").brightness, 50);
+    assert_eq!(after.lighting.brightness, 50);
 
     sim.apply(|s| s.battery.limit = Some(70)).expect("applied");
     sim.service.stop(false);
@@ -613,7 +650,7 @@ fn one_failure_is_not_hidden_by_the_next_success() {
     let mut sim = Sim::on(f, &Settings::default());
     let result = sim.apply(|s| {
         s.tuning_mut(Profile::Balanced).cpu_limit = Some(50);
-        s.lighting = Some(light(Effect::Static));
+        s.lighting = light(Effect::Static);
     });
     assert!(result.as_ref().is_err_and(|e| e.contains("cpu_power_limit")), "{result:?}");
     sim.run(60);

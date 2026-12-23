@@ -52,7 +52,7 @@ pub fn zone_color(light: &Lighting, zone: Option<Zone>) -> Rgb {
 fn paint(s: &mut App, color: Rgb) {
     let zone = s.zone;
     s.change(|settings| {
-        let light = settings.lighting.get_or_insert_default();
+        let light = &mut settings.lighting;
         match zone {
             Some(zone) => light.colors[zone as usize] = color,
             None => light.colors = [color; 4],
@@ -62,18 +62,16 @@ fn paint(s: &mut App, color: Rgb) {
 
 pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
     let k = look.k;
-    let on = s.settings.lighting.is_some();
+    let light = s.settings.lighting;
+    let on = light.control;
     let able = can(s, s.status.caps.lighting);
-    let light = s.settings.lighting.unwrap_or_default();
 
     let switch = Switch::new(on)
         .key("lit")
         .label("Let omenhub light the keyboard")
         .hide_label()
         .disabled(!able)
-        .on_toggle(|s: &mut App| {
-            s.change(|settings| settings.lighting = if settings.lighting.is_some() { None } else { Some(Lighting::default()) });
-        })
+        .on_toggle(|s: &mut App| s.change(|settings| settings.lighting.control ^= true))
         .build(k);
     let colored = matches!(light.effect, Effect::Static | Effect::Breathing);
     let outlined = if on && colored { s.zone } else { None };
@@ -101,7 +99,7 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
 
     let effects = EFFECTS.map(|(effect, title, glyph, about)| {
         let choice = crate::ui::Choice { key: title, glyph, title, about, chosen: light.effect == effect, enabled: able, ink: k.c.icon_base };
-        choice.build(k, move |s| s.change(|settings| settings.lighting.get_or_insert_default().effect = effect))
+        choice.build(k, move |s| s.change(|settings| settings.lighting.effect = effect))
     });
     let across = if width < 700.0 { 3 } else { 5 };
     let effects = columns("effects", across, effects.into()).role("radiogroup").label("Effect").focus_group();
@@ -171,7 +169,7 @@ fn levels(look: &Look, light: &Lighting, able: bool, beside: bool) -> El {
             .value_text(shown.clone())
             .fill()
             .disabled(!able)
-            .on_change(move |s: &mut App, v, _| s.change(|settings| set(settings.lighting.get_or_insert_default(), v)))
+            .on_change(move |s: &mut App, v, _| s.change(|settings| set(&mut settings.lighting, v)))
             .build(k);
         let head = row()
             .w_full()
@@ -201,7 +199,7 @@ fn levels(look: &Look, light: &Lighting, able: bool, beside: bool) -> El {
             .label("Direction")
             .fit()
             .aria_disabled(!able)
-            .on_pick(|s: &mut App, i, _| s.change(|settings| settings.lighting.get_or_insert_default().reverse = i == 1))
+            .on_pick(|s: &mut App, i, _| s.change(|settings| settings.lighting.reverse = i == 1))
             .build(k);
         let head = text("Direction").font(CARD_TITLE).color(k.c.text_base);
         all.push(col().key("direction").gap(8.0).child(head).child(row().child(way)));
@@ -242,6 +240,6 @@ fn set(look: &Look, name: &'static str, colors: [Rgb; 4], chosen: bool, able: bo
         return chip.opacity(0.55);
     }
     chip.cursor(Cursor::Pointer).on_press(move |s: &mut App| {
-        s.change(|settings| settings.lighting.get_or_insert_default().colors = colors);
+        s.change(|settings| settings.lighting.colors = colors);
     })
 }

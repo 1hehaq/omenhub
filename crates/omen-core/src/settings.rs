@@ -185,6 +185,9 @@ impl Tuning {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lighting {
+    /// Whether the keyboard follows omenhub at all. Until someone sets a colour here, the light
+    /// the firmware remembers is left alone.
+    pub control: bool,
     pub effect: Effect,
     /// In [`Zone`] order.
     pub colors: [Rgb; 4],
@@ -199,6 +202,7 @@ pub struct Lighting {
 impl Default for Lighting {
     fn default() -> Lighting {
         Lighting {
+            control: false,
             effect: Effect::Static,
             colors: [Rgb::new(0xFF, 0x14, 0x2D); 4],
             brightness: 100,
@@ -226,9 +230,7 @@ pub struct Automation {
 pub struct Settings {
     /// One per [`Profile`], in its order.
     pub profiles: [Tuning; 3],
-    /// Whether the keyboard follows omenhub at all. Until someone sets a colour here, the light
-    /// the firmware remembers is left alone.
-    pub lighting: Option<Lighting>,
+    pub lighting: Lighting,
     pub battery: Battery,
     pub automation: Automation,
 }
@@ -237,7 +239,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             profiles: [Profile::Eco, Profile::Balanced, Profile::Performance].map(Tuning::builtin),
-            lighting: None,
+            lighting: Lighting::default(),
             battery: Battery::default(),
             automation: Automation::default(),
         }
@@ -257,8 +259,6 @@ impl Settings {
     /// skipped, so files survive version changes; a value out of range is an error naming its key.
     pub fn parse(text: &str) -> Result<Settings, String> {
         let mut s = Settings::default();
-        let mut light = Lighting::default();
-        let mut lit = false;
         for (key, value) in pairs(text) {
             let named = |e: String| format!("{key}: {e}");
             if let Some((profile, rest)) = key.split_once('.')
@@ -268,19 +268,18 @@ impl Settings {
                 continue;
             }
             match key {
-                "light.control" => lit = parse_yes_no(value).map_err(named)?,
-                "light.effect" => light.effect = value.parse().map_err(named)?,
-                "light.colors" => light.colors = four_colors(value).map_err(named)?,
-                "light.brightness" => light.brightness = in_range(value, 0..=100, "%").map_err(named)?,
-                "light.speed" => light.speed = in_range(value, 1..=10, "").map_err(named)?,
-                "light.reverse" => light.reverse = parse_yes_no(value).map_err(named)?,
+                "light.control" => s.lighting.control = parse_yes_no(value).map_err(named)?,
+                "light.effect" => s.lighting.effect = value.parse().map_err(named)?,
+                "light.colors" => s.lighting.colors = four_colors(value).map_err(named)?,
+                "light.brightness" => s.lighting.brightness = in_range(value, 0..=100, "%").map_err(named)?,
+                "light.speed" => s.lighting.speed = in_range(value, 1..=10, "").map_err(named)?,
+                "light.reverse" => s.lighting.reverse = parse_yes_no(value).map_err(named)?,
                 "battery.limit" => s.battery.limit = optional(value, "off", |v| in_range(v, CHARGE_LIMIT, " %")).map_err(named)?,
                 "auto.ac" => s.automation.on_ac = optional(value, "off", str::parse).map_err(named)?,
                 "auto.battery" => s.automation.on_battery = optional(value, "off", str::parse).map_err(named)?,
                 _ => {}
             }
         }
-        s.lighting = lit.then_some(light);
         Ok(s)
     }
 
@@ -296,14 +295,13 @@ impl Settings {
             w.put(format_args!("{p}.cpu.limit"), or_word(t.cpu_limit, "default"));
             w.put(format_args!("{p}.gpu.boost"), t.gpu_boost);
         }
-        w.put("light.control", yes_no(self.lighting.is_some()));
-        if let Some(l) = &self.lighting {
-            w.put("light.effect", l.effect);
-            w.put("light.colors", l.colors.map(|c| c.to_string()).join(" "));
-            w.put("light.brightness", l.brightness);
-            w.put("light.speed", l.speed);
-            w.put("light.reverse", yes_no(l.reverse));
-        }
+        let l = &self.lighting;
+        w.put("light.control", yes_no(l.control));
+        w.put("light.effect", l.effect);
+        w.put("light.colors", l.colors.map(|c| c.to_string()).join(" "));
+        w.put("light.brightness", l.brightness);
+        w.put("light.speed", l.speed);
+        w.put("light.reverse", yes_no(l.reverse));
         w.put("battery.limit", or_word(self.battery.limit, "off"));
         w.put("auto.ac", or_word(self.automation.on_ac, "off"));
         w.put("auto.battery", or_word(self.automation.on_battery, "off"));
@@ -361,13 +359,14 @@ mod tests {
         t.manual = [2100, 6200];
         t.cpu_limit = Some(55);
         t.gpu_boost = GpuBoost::Max;
-        s.lighting = Some(Lighting {
+        s.lighting = Lighting {
+            control: true,
             effect: Effect::Wave,
             colors: [Rgb::new(1, 2, 3), Rgb::WHITE, Rgb::BLACK, Rgb::new(9, 8, 7)],
             brightness: 40,
             speed: 9,
             reverse: true,
-        });
+        };
         s.battery.limit = Some(80);
         s.automation.on_battery = Some(Profile::Eco);
         s
@@ -375,7 +374,9 @@ mod tests {
 
     #[test]
     fn settings_round_trip() {
-        for s in [Settings::default(), changed()] {
+        let mut released = changed();
+        released.lighting.control = false;
+        for s in [Settings::default(), changed(), released] {
             assert_eq!(Settings::parse(&s.to_text()), Ok(s));
         }
     }
@@ -439,7 +440,7 @@ mod tests {
     #[test]
     fn the_keyboard_is_left_alone_until_asked() {
         let s = Settings::parse("light.effect = wave").expect("valid");
-        assert_eq!(s.lighting, None, "only light.control = yes hands the keyboard over");
+        assert!(!s.lighting.control, "only light.control = yes hands the keyboard over");
     }
 
     #[test]

@@ -9,8 +9,8 @@ mod overview;
 mod performance;
 mod settings;
 
-use omen_core::Profile;
 use omen_core::wire::Request;
+use omen_core::{FanState, Profile, Status};
 use rune::{El, Icon, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize, SegmentedControl};
 
@@ -46,7 +46,7 @@ fn notices(s: &App, look: &Look) -> Vec<El> {
     let k = look.k;
     let mut notices = Vec::new();
     if let Some(alert) = &s.status.alert {
-        notices.push(Callout::warning().title("Look after the cooling").description(alert.clone()).build(k).key("alert"));
+        notices.push(Callout::warning().title(alert_title(&s.status)).description(alert.clone()).build(k).key("alert"));
     }
     if let Some(why) = &s.trouble {
         let callout = Callout::danger().title("That did not work").description(why.clone());
@@ -64,11 +64,19 @@ fn notices(s: &App, look: &Look) -> Vec<El> {
                 .action(start_service(s, look)),
         };
         notices.push(callout.build(k).key("absent"));
-    } else if !s.status.module {
+    } else if s.service == Service::Here && !s.status.module {
         let why = s.status.module_note.as_deref().unwrap_or("Fans, lighting and power limits can only be watched.");
         notices.push(Callout::neutral().title("The kernel module is not loaded").description(why).build(k).key("module"));
     }
     notices
+}
+
+/// What the service's warning is about.
+fn alert_title(status: &Status) -> &'static str {
+    match status.fan_state {
+        Some(FanState::Guard | FanState::Fallback) => "Look after the cooling",
+        _ => "Not everything worked",
+    }
 }
 
 /// Asks systemd for the service. The desktop asks for the password.
@@ -208,4 +216,32 @@ fn metered(s: &App, look: &Look, name: &str, value: Value, unit: &str, level: cr
         .gap(6.0)
         .child(numbered(s, look, name, value, unit))
         .child(bar(look.k, s.readouts.level(level), ink))
+}
+
+#[cfg(test)]
+mod tests {
+    use omen_hw::Machine;
+
+    use super::*;
+    use crate::prefs::Prefs;
+
+    #[test]
+    fn nothing_is_said_to_be_missing_before_the_service_has_answered() {
+        let mut s = App::new(Machine::default(), Prefs::default());
+        assert_eq!(s.service, Service::Calling);
+        assert_eq!(notices(&s, Look::of(true)).len(), 0);
+        s.service = Service::Here;
+        assert_eq!(notices(&s, Look::of(true)).len(), 1, "now it is known that there is no module");
+    }
+
+    #[test]
+    fn a_warning_is_about_the_cooling_only_if_it_is() {
+        let title = |fan_state| alert_title(&Status { fan_state, ..Status::default() });
+        for hot in [FanState::Guard, FanState::Fallback] {
+            assert_eq!(title(Some(hot)), "Look after the cooling");
+        }
+        for calm in [None, Some(FanState::Firmware), Some(FanState::Curve)] {
+            assert_eq!(title(calm), "Not everything worked");
+        }
+    }
 }

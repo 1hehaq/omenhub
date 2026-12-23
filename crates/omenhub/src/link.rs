@@ -150,6 +150,7 @@ pub struct Outbox {
     profile: Option<Profile>,
     mux: Option<Mux>,
     settings: Option<Settings>,
+    watch: bool,
 }
 
 impl Outbox {
@@ -160,7 +161,7 @@ impl Outbox {
 
     pub fn put(&mut self, request: Request) {
         match request {
-            Request::Watch => {}
+            Request::Watch => self.watch = true,
             Request::Apply(settings) => self.settings = Some(settings),
             Request::Profile(profile) => self.profile = Some(profile),
             Request::Mux(mux) => self.mux = Some(mux),
@@ -184,7 +185,8 @@ impl Outbox {
         let profile = self.profile.take().map(Request::Profile);
         let request = profile
             .or_else(|| self.settings.take().map(Request::Apply))
-            .or_else(|| self.mux.take().map(Request::Mux));
+            .or_else(|| self.mux.take().map(Request::Mux))
+            .or_else(|| std::mem::take(&mut self.watch).then_some(Request::Watch));
         self.busy = request.is_some();
         request
     }
@@ -223,6 +225,18 @@ mod tests {
         assert_eq!(out.next(), Some(Request::Apply(limited(80))));
         out.answered();
         assert!(!out.is_ahead());
+        assert_eq!(out.next(), None);
+    }
+
+    #[test]
+    fn looking_again_waits_for_everything_else() {
+        let mut out = Outbox::default();
+        out.put(Request::Watch);
+        out.put(Request::Mux(Mux::Discrete));
+        assert_eq!(out.next(), Some(Request::Mux(Mux::Discrete)));
+        out.answered();
+        assert_eq!(out.next(), Some(Request::Watch));
+        out.answered();
         assert_eq!(out.next(), None);
     }
 

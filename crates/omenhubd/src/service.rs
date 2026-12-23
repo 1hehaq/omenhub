@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use omen_core::{Automation, Effect, FanMode, Gpu, GpuBoost, Mux, Profile, Settings, Status};
+use omen_core::{Automation, Effect, FanMode, Gpu, GpuBoost, Lighting, Mux, Profile, Settings, Status};
 use omen_hw::{Battery, Controls, FanCommand, GpuWatch, Machine, Root, Sampler};
 
 use crate::charge;
@@ -157,15 +157,14 @@ impl Service {
     /// How long nothing needs to be done.
     pub fn idle_for(&self, now: Duration, watched: bool) -> Duration {
         let tick = self.last_tick.map_or(now, |last| last + self.pace(now, watched));
-        let light = self.settings.lighting.as_ref().filter(|_| self.status.caps.lighting);
-        let frame = light.and_then(|l| self.light.due(l));
+        let frame = self.lighting().and_then(|l| self.light.due(&l));
         let once = [self.backlight_check, self.limits_check, self.save_at];
         let next = once.into_iter().chain([frame]).flatten().fold(tick, Duration::min);
         next.saturating_sub(now)
     }
 
     fn pace(&self, now: Duration, watched: bool) -> Duration {
-        let follows_heat = self.settings.lighting.is_some_and(|l| l.effect == Effect::Temperature);
+        let follows_heat = self.lighting().is_some_and(|l| l.effect == Effect::Temperature);
         if watched || follows_heat || self.minds_fans(now) { TICK } else { IDLE_TICK }
     }
 
@@ -234,8 +233,9 @@ impl Service {
         let cpu = self.sampler.cpu_temp();
         self.light.feel(cpu);
 
-        let curve = self.status.profile.is_some_and(|p| self.settings.tuning(p).fan_mode == FanMode::Curve);
-        if watched || (curve && self.status.caps.fans) {
+        // Both chips count for the curves and for the heat rules.
+        let ours = |p| matches!(self.settings.tuning(p).fan_mode, FanMode::Curve | FanMode::Manual);
+        if watched || (self.status.caps.fans && self.status.profile.is_some_and(ours)) {
             self.status.gpu = self.gpu.poll(Instant::now());
         } else {
             self.gpu.rest();
@@ -325,19 +325,33 @@ impl Service {
         self.note(Part::Charging, result);
     }
 
+    /// The light, if there is a keyboard that follows it.
+    fn lighting(&self) -> Option<Lighting> {
+        Some(self.settings.lighting).filter(|l| l.control && self.status.caps.lighting)
+    }
+
     fn shine(&mut self, now: Duration) {
-        let Some(light) = self.settings.lighting.filter(|_| self.status.caps.lighting) else { return };
+        let Some(light) = self.lighting() else { return };
         let result = self.light.step(now, &light, &self.controls);
         self.note(Part::Keyboard, result);
     }
 
+    /// Leaves the keyboard lit, and forgets what it shows: from now on anybody may change it.
+    fn leave_keyboard(&mut self, light: &Lighting) {
+        let _ = self.light.settle(light, &self.controls);
+        self.light.forget();
+        self.problems.remove(&Part::Keyboard);
+    }
+
     /// Takes over a brightness someone set with the keyboard's keys or another program.
     fn adopt_brightness(&mut self, now: Duration) {
-        let Some(light) = self.settings.lighting.as_mut() else { return };
+        if !self.settings.lighting.control {
+            return;
+        }
         let Some(brightness) = self.controls.backlight() else { return };
         if self.light.brightness() != Some(brightness) {
             self.light.note_brightness(brightness);
-            light.brightness = brightness;
+            self.settings.lighting.brightness = brightness;
             self.save_at = Some(now + SAVE_AFTER);
         }
     }
@@ -405,9 +419,15 @@ impl Service {
     /// refuses now; the settings are kept all the same.
     pub fn apply(&mut self, now: Duration, settings: Settings) -> Result<(), String> {
         if settings != self.settings {
+            let lit = self.lighting();
             self.settings = settings;
             self.save_at = Some(now + SAVE_AFTER);
             self.charge_again = None;
+            if let Some(light) = lit
+                && !self.settings.lighting.control
+            {
+                self.leave_keyboard(&light);
+            }
         }
         self.act(now);
         self.problems.values().next().map_or(Ok(()), |e| Err(e.clone()))
@@ -432,7 +452,7 @@ impl Service {
             self.save();
         }
         self.gpu.rest();
-        if let Some(light) = self.settings.lighting.filter(|_| self.status.caps.lighting) {
+        if let Some(light) = self.lighting() {
             let _ = self.light.settle(&light, &self.controls);
         }
         release(&self.controls, switching_off && self.settings.battery.limit.is_some());

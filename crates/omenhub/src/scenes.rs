@@ -43,7 +43,7 @@ pub mod sample {
         ("lighting-wave", moving),
         ("lighting-off", |s| {
             on(s, Page::Lighting);
-            s.settings.lighting = None;
+            s.settings.lighting.control = false;
         }),
         ("graphics", |s| on(s, Page::Graphics)),
         ("graphics-asking", |s| {
@@ -103,7 +103,7 @@ pub mod sample {
         };
         s.settings = Settings::default();
         let colors = ["3060ff", "9030ff", "ff3090", "ff4020"].map(|c| c.parse().unwrap_or_default());
-        s.settings.lighting = Some(Lighting { colors, ..Lighting::default() });
+        s.settings.lighting = Lighting { control: true, colors, ..Lighting::default() };
         s.settings.tuning_mut(Profile::Performance).fan_mode = FanMode::Curve;
         s.settings.tuning_mut(Profile::Performance).cpu_limit = Some(55);
         s.settings.battery.limit = Some(80);
@@ -213,7 +213,7 @@ pub mod sample {
     /// The effect that moves, for a picture of it in between.
     fn moving(s: &mut App) {
         on(s, Page::Lighting);
-        s.settings.lighting.get_or_insert_default().effect = Effect::Wave;
+        s.settings.lighting.effect = Effect::Wave;
     }
 
     fn by_hand(s: &mut App) {
