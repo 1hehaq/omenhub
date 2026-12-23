@@ -1,8 +1,10 @@
 use std::fmt::Display;
 use std::path::PathBuf;
+use std::str::FromStr;
 
-use omen_core::{Caps, Mux, Profile, RPM_FLOOR, RPM_TOP, Rgb};
+use omen_core::{CPU_RANGE, Caps, FAN_RANGE, Mux, Profile, Rgb};
 
+use crate::chips::is_discrete;
 use crate::key::omen_key;
 use crate::sys::{Root, number, text};
 
@@ -10,6 +12,7 @@ use crate::sys::{Root, number, text};
 const MODULE: &str = "/sys/devices/platform/omenhub";
 const BACKLIGHT: &str = "/sys/class/leds/omenhub::kbd_backlight/brightness";
 const PROFILE: &str = "/sys/firmware/acpi/platform_profile";
+const CHOICES: &str = "/sys/firmware/acpi/platform_profile_choices";
 const MUX: &str = "/sys/devices/platform/hp-wmi/gpu_mux_mode";
 
 /// Something the fans can be told. The firmware forgets speeds and Max after two minutes, so
@@ -27,14 +30,30 @@ pub enum FanCommand {
 }
 
 /// Reads and changes what the firmware controls. Writing needs root.
+///
+/// The firmware of every OMEN and Victus takes the same requests, but not every model was tried.
+/// The module knows which were, and everything else stays locked here, at the one place all writes
+/// go through, until [`Controls::allow_untested`].
 #[derive(Clone, Debug)]
 pub struct Controls {
     root: Root,
+    /// Whether the user wants what nobody has tried on this model all the same.
+    bold: bool,
 }
 
 impl Controls {
     pub fn new(root: Root) -> Controls {
-        Controls { root }
+        Controls { root, bold: false }
+    }
+
+    /// Opens or locks the controls nobody has tried on this model.
+    pub fn allow_untested(&mut self, allow: bool) {
+        self.bold = allow;
+    }
+
+    /// What the firmware offers but nobody is known to have tried on this model.
+    pub fn untested(&self) -> Caps {
+        text(&self.module("untested")).map_or(Caps::default(), |words| Caps::from_words(&words))
     }
 
     /// Whether the omenhub module is loaded and has bound to the firmware.
@@ -42,26 +61,54 @@ impl Controls {
         self.root.path(MODULE).is_dir()
     }
 
+    /// What can be controlled now.
     pub fn caps(&self) -> Caps {
-        let module = |attribute: &str| self.module(attribute).exists();
+        let locked = self.locked();
+        let open = |attribute: &str, locked: bool| !locked && self.module(attribute).exists();
         Caps {
-            profile: self.profile().is_some(),
-            fans: module("fan_control"),
-            lighting: module("zone_colors"),
-            cpu_limit: module("cpu_power_limit"),
-            gpu_boost: module("gpu_power"),
-            charge: module("charge_mode"),
+            profile: Profile::ALL.iter().any(|&p| self.name_of(p).is_some()),
+            fans: open("fan_control", locked.fans),
+            lighting: open("zone_colors", locked.lighting),
+            cpu_limit: open("cpu_power_limit", locked.cpu_limit),
+            gpu_boost: open("gpu_power", locked.gpu_boost),
+            charge: open("charge_mode", locked.charge),
             mux: self.root.path(MUX).exists(),
             key: omen_key(&self.root).is_some(),
         }
+    }
+
+    fn locked(&self) -> Caps {
+        if self.bold { Caps::default() } else { self.untested() }
     }
 
     pub fn profile(&self) -> Option<Profile> {
         Profile::from_platform(&text(&self.root.path(PROFILE))?)
     }
 
+    /// What this laptop calls a profile, if it has it.
+    fn name_of(&self, profile: Profile) -> Option<&'static str> {
+        profile.platform(&text(&self.root.path(CHOICES))?)
+    }
+
     pub fn set_profile(&self, profile: Profile) -> Result<(), String> {
-        self.write(PROFILE, profile.platform())
+        let name = self.name_of(profile).ok_or_else(|| format!("this laptop has no profile like {profile}"))?;
+        self.write(PROFILE, name)
+    }
+
+    /// The slowest and the fastest speed the fans can be told, in rpm. The module has the fastest
+    /// from the fan table in the BIOS.
+    pub fn fan_range(&self) -> Option<[u16; 2]> {
+        self.range("fan_control", "fan_range", FAN_RANGE)
+    }
+
+    /// The lowest and the highest limit the processor can be given, in watts.
+    pub fn cpu_range(&self) -> Option<[u8; 2]> {
+        self.range("cpu_power_limit", "cpu_power_range", CPU_RANGE)
+    }
+
+    /// Module 0.1.0 knew one model only, and did not tell.
+    fn range<T: FromStr>(&self, control: &str, range: &str, usual: [T; 2]) -> Option<[T; 2]> {
+        self.module(control).exists().then(|| text(&self.module(range)).and_then(|both| pair(&both)).unwrap_or(usual))
     }
 
     /// CPU fan and GPU fan. Waits about 25 ms on the embedded controller, twice that without the
@@ -75,18 +122,21 @@ impl Controls {
     }
 
     pub fn fan(&self, command: FanCommand) -> Result<(), String> {
+        // The module wants to know the profile even where the kernel has none.
+        let name = |profile| self.name_of(profile).unwrap_or(if profile == Profile::Performance { "performance" } else { "balanced" });
         let word = match command {
-            FanCommand::Firmware(profile) => format!("firmware {}", profile.platform()),
-            FanCommand::Software(profile) => format!("software {}", profile.platform()),
+            FanCommand::Firmware(profile) => format!("firmware {}", name(profile)),
+            FanCommand::Software(profile) => format!("software {}", name(profile)),
             FanCommand::Max => "max".to_owned(),
             FanCommand::Speeds(speeds) => {
-                if let Some(bad) = speeds.iter().find(|s| !(RPM_FLOOR..=RPM_TOP).contains(s)) {
-                    return Err(format!("{bad} rpm is outside {RPM_FLOOR}–{RPM_TOP} rpm"));
+                let [low, high] = self.fan_range().unwrap_or(FAN_RANGE);
+                if let Some(bad) = speeds.iter().find(|s| !(low..=high).contains(s)) {
+                    return Err(format!("{bad} rpm is outside {low}–{high} rpm"));
                 }
                 format!("{} {}", speeds[0], speeds[1])
             }
         };
-        self.write_module("fan_control", word)
+        self.write_module(self.locked().fans, "fan_control", word)
     }
 
     /// The in-tree driver can drive the fans too, and once told to it repeats itself for ever.
@@ -116,7 +166,7 @@ impl Controls {
 
     pub fn set_zone_colors(&self, colors: &[Rgb]) -> Result<(), String> {
         let words: Vec<String> = colors.iter().map(Rgb::to_string).collect();
-        self.write_module("zone_colors", words.join(" "))
+        self.write_module(self.locked().lighting, "zone_colors", words.join(" "))
     }
 
     /// Keyboard brightness, 0 to 100.
@@ -125,12 +175,15 @@ impl Controls {
     }
 
     pub fn set_backlight(&self, percent: u8) -> Result<(), String> {
+        if self.locked().lighting {
+            return Err(not_tried("brightness"));
+        }
         self.write(BACKLIGHT, percent.min(100))
     }
 
     /// `None` gives the decision back to the firmware.
     pub fn set_cpu_limit(&self, watts: Option<u8>) -> Result<(), String> {
-        self.write_module("cpu_power_limit", watts.unwrap_or(0))
+        self.write_module(self.locked().cpu_limit, "cpu_power_limit", watts.unwrap_or(0))
     }
 
     /// The limit that was asked for last. The firmware does not tell its own.
@@ -140,11 +193,11 @@ impl Controls {
 
     /// The GPU's cTGP and Dynamic Boost switches.
     pub fn gpu_boost(&self) -> Option<(bool, bool)> {
-        pair(&text(&self.module("gpu_power"))?).map(|[ctgp, ppab]| (ctgp > 0, ppab > 0))
+        pair::<u8>(&text(&self.module("gpu_power"))?).map(|[ctgp, ppab]| (ctgp > 0, ppab > 0))
     }
 
     pub fn set_gpu_boost(&self, ctgp: bool, ppab: bool) -> Result<(), String> {
-        self.write_module("gpu_power", format_args!("{} {}", u8::from(ctgp), u8::from(ppab)))
+        self.write_module(self.locked().gpu_boost, "gpu_power", format_args!("{} {}", u8::from(ctgp), u8::from(ppab)))
     }
 
     /// Whether the battery is kept from charging. A firmware interrupt: every core stops for
@@ -158,7 +211,7 @@ impl Controls {
     }
 
     pub fn hold_charging(&self, hold: bool) -> Result<(), String> {
-        self.write_module("charge_mode", if hold { "inhibit" } else { "auto" })
+        self.write_module(self.locked().charge, "charge_mode", if hold { "inhibit" } else { "auto" })
     }
 
     /// Temperatures of the keyboard deck and of the air inside, in °C.
@@ -174,8 +227,8 @@ impl Controls {
             if !port.starts_with("eDP") || text(&connector.join("status")).as_deref() != Some("connected") {
                 return None;
             }
-            let vendor = text(&self.root.path(&format!("/sys/class/drm/{card}/device/vendor")))?;
-            Some(if vendor == "0x10de" { Mux::Discrete } else { Mux::Hybrid })
+            let device = self.root.path(&format!("/sys/class/drm/{card}/device"));
+            Some(if is_discrete(&device) { Mux::Discrete } else { Mux::Hybrid })
         })
     }
 
@@ -201,8 +254,9 @@ impl Controls {
         self.root.path(&format!("{MODULE}/{attribute}"))
     }
 
-    fn write_module(&self, attribute: &str, value: impl Display) -> Result<(), String> {
-        self.root.write(&self.module(attribute), value)
+    /// The only way to the firmware, and closed as long as it is locked.
+    fn write_module(&self, locked: bool, attribute: &str, value: impl Display) -> Result<(), String> {
+        if locked { Err(not_tried(attribute)) } else { self.root.write(&self.module(attribute), value) }
     }
 
     fn write(&self, path: &str, value: impl Display) -> Result<(), String> {
@@ -210,7 +264,11 @@ impl Controls {
     }
 }
 
-fn pair(s: &str) -> Option<[u16; 2]> {
+fn not_tried(attribute: &str) -> String {
+    format!("{attribute}: this has not been tried on this model yet, and is not allowed in the settings")
+}
+
+fn pair<T: FromStr>(s: &str) -> Option<[T; 2]> {
     let (a, b) = s.split_once(' ')?;
     Some([a.parse().ok()?, b.parse().ok()?])
 }
@@ -235,17 +293,8 @@ mod tests {
     fn with_the_module_everything_is_there() {
         let f = Fixture::new();
         let c = Controls::new(f.root());
-        let all = Caps {
-            profile: true,
-            fans: true,
-            lighting: true,
-            cpu_limit: true,
-            gpu_boost: true,
-            charge: true,
-            mux: true,
-            key: false,
-        };
-        assert_eq!(c.caps(), all);
+        assert_eq!((c.caps(), c.untested()), (Fixture::all(), Caps::default()));
+        assert_eq!((c.fan_range(), c.cpu_range()), (Some([2000, 6200]), Some([30, 60])));
         assert_eq!(c.zone_colors(), Some(vec![Rgb::new(0xFF, 0, 0); 4]));
         assert_eq!(c.backlight(), Some(100));
         assert_eq!(c.chassis_temps(), Some([34, 39]));
@@ -255,13 +304,91 @@ mod tests {
     }
 
     #[test]
-    fn speeds_below_the_floor_are_refused() {
+    fn speeds_these_fans_do_not_have_are_refused() {
         let f = Fixture::new();
         let c = Controls::new(f.root());
-        for speeds in [[0, 3000], [3000, 1999], [6300, 3000]] {
-            assert!(c.fan(FanCommand::Speeds(speeds)).is_err(), "{speeds:?} was written");
+        let refused = |speeds| c.fan(FanCommand::Speeds(speeds)).is_err();
+        assert!(refused([0, 3000]) && refused([3000, 1999]) && refused([6300, 3000]));
+        f.set(&format!("{MODULE}/fan_range"), "2000 5500");
+        assert_eq!(c.fan_range(), Some([2000, 5500]));
+        assert!(refused([5600, 3000]) && !refused([5500, 3000]));
+        assert_eq!(f.writes(), ["fan_control=5500 3000"]);
+    }
+
+    #[test]
+    fn an_older_module_does_not_tell_how_far_its_controls_go() {
+        let f = Fixture::new();
+        let c = Controls::new(f.root());
+        for file in ["fan_range", "cpu_power_range", "untested"] {
+            f.remove(&format!("{MODULE}/{file}"));
+        }
+        assert_eq!((c.fan_range(), c.cpu_range()), (Some(FAN_RANGE), Some(CPU_RANGE)));
+        assert_eq!(c.untested(), Caps::default());
+        f.remove(&format!("{MODULE}/fan_control"));
+        f.remove(&format!("{MODULE}/cpu_power_limit"));
+        assert_eq!((c.fan_range(), c.cpu_range()), (None, None), "what is not there has no range");
+    }
+
+    /// On a model nobody has tried, not a single byte goes to the firmware before the user says so.
+    #[test]
+    fn what_nobody_has_tried_is_locked_until_it_is_allowed() {
+        let f = Fixture::new();
+        f.set(&format!("{MODULE}/untested"), "fans lighting cpu_limit gpu_boost charge");
+        let mut c = Controls::new(f.root());
+        let everything = |c: &Controls| {
+            [
+                c.fan(FanCommand::Max),
+                c.fan(FanCommand::Firmware(Profile::Balanced)),
+                c.set_zone_colors(&[Rgb::WHITE]),
+                c.set_backlight(50),
+                c.set_cpu_limit(Some(45)),
+                c.set_gpu_boost(true, true),
+                c.hold_charging(true),
+            ]
+        };
+        assert_eq!(c.caps(), Caps { profile: true, mux: true, ..Caps::default() });
+        for refused in everything(&c) {
+            assert!(refused.expect_err("nobody has tried it").contains("not been tried"));
         }
         assert_eq!(f.writes(), Vec::<String>::new());
+        assert_eq!(c.fan_rpm(), Some([2600, 2900]), "looking is fine");
+        assert_eq!(c.untested(), Caps { profile: false, mux: false, key: false, ..Fixture::all() });
+
+        c.allow_untested(true);
+        assert_eq!(c.caps(), Fixture::all());
+        assert!(everything(&c).iter().all(Result::is_ok));
+        assert_eq!(f.writes().len(), 7);
+    }
+
+    #[test]
+    fn one_untried_control_does_not_lock_the_others() {
+        let f = Fixture::new();
+        f.set(&format!("{MODULE}/untested"), "charge");
+        let c = Controls::new(f.root());
+        assert_eq!(c.caps(), Caps { charge: false, ..Fixture::all() });
+        assert!(c.fan(FanCommand::Max).is_ok() && c.hold_charging(true).is_err());
+    }
+
+    #[test]
+    fn a_profile_is_set_by_the_name_this_laptop_has_for_it() {
+        let f = Fixture::new();
+        let c = Controls::new(f.root());
+        for (choices, eco) in [("quiet balanced performance", "quiet"), ("cool balanced performance", "cool")] {
+            f.set(CHOICES, choices);
+            c.set_profile(Profile::Eco).expect("a profile");
+            c.fan(FanCommand::Software(Profile::Eco)).expect("software");
+            assert_eq!(f.writes(), [format!("platform_profile={eco}"), format!("fan_control=software {eco}")]);
+            assert_eq!(c.profile(), Some(Profile::Eco));
+            f.clear_writes();
+        }
+        // Two drivers that disagree. Choosing one ends that.
+        f.set(PROFILE, "custom");
+        assert_eq!((c.profile(), c.caps().profile), (None, true));
+        f.set(CHOICES, "balanced performance");
+        assert_eq!(c.set_profile(Profile::Eco), Err("this laptop has no profile like eco".into()));
+        f.remove(CHOICES);
+        assert!(!c.caps().profile);
+        c.fan(FanCommand::Software(Profile::Eco)).expect("the fans do not need them");
     }
 
     #[test]

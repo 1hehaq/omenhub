@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::chips::is_discrete;
 use crate::sys::{Root, text};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,8 +17,9 @@ pub enum Maker {
 pub struct Output {
     /// `eDP-1`, as compositors call it too.
     pub name: String,
-    /// Whose GPU it is wired to.
+    /// Whose GPU it is wired to, and whether that is the one next to the processor.
     pub gpu: Maker,
+    pub discrete: bool,
     /// What the screen calls itself.
     pub model: Option<String>,
     /// The size of its picture, as it likes it best.
@@ -40,12 +42,13 @@ pub fn outputs(root: &Root) -> Vec<Output> {
         .filter(|dir| text(&dir.join("status")).as_deref() == Some("connected"))
         .filter_map(|dir| {
             let (_card, name) = dir.file_name()?.to_str()?.split_once('-')?;
-            let gpu = match text(&dir.join("device/device/vendor")).as_deref() {
+            let device = dir.join("device/device");
+            let gpu = match text(&device.join("vendor")).as_deref() {
                 Some("0x1002") => Maker::Amd,
                 Some("0x10de") => Maker::Nvidia,
                 _ => Maker::Other,
             };
-            Some(Output { name: name.to_owned(), gpu, model: model(&dir), size: best_size(&dir) })
+            Some(Output { name: name.to_owned(), gpu, discrete: is_discrete(&device), model: model(&dir), size: best_size(&dir) })
         })
         .collect();
     found.sort_by_key(|o| !o.is_internal());
@@ -94,9 +97,18 @@ mod tests {
             f.set(&format!("/sys/class/drm/{connector}/status"), status);
             f.set(&format!("/sys/class/drm/{connector}/device/device/vendor"), vendor);
         }
+        // A Radeon of its own, which has no memory controller next to it.
+        f.set("/sys/class/drm/card4-DP-8/status", "connected");
+        f.set("/sys/class/drm/card4-DP-8/device/device/vendor", "0x1002");
+        f.set("/sys/class/drm/card4-DP-8/device/device/hwmon/hwmon3/name", "amdgpu");
         f.set("/sys/class/drm/version", "drm 1.1.0 20060810");
-        let output = |name: &str, gpu| Output { name: name.into(), gpu, ..Output::default() };
-        let expected = [output("eDP-1", Maker::Amd), output("DP-1", Maker::Amd), output("DP-7", Maker::Nvidia)];
+        let output = |name: &str, gpu, discrete| Output { name: name.into(), gpu, discrete, ..Output::default() };
+        let expected = [
+            output("eDP-1", Maker::Amd, false),
+            output("DP-1", Maker::Amd, false),
+            output("DP-7", Maker::Nvidia, true),
+            output("DP-8", Maker::Amd, true),
+        ];
         assert_eq!(outputs(&f.root()), expected);
         assert!(expected[0].is_internal() && !expected[1].is_internal());
     }

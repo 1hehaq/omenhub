@@ -85,7 +85,17 @@ pub struct Status {
     pub module: bool,
     /// Why the module was not loaded, as far as its loader knows.
     pub module_note: Option<String>,
+    /// What can be controlled now.
     pub caps: Caps,
+    /// What the firmware offers, but nobody is known to have tried on this model. None of it is
+    /// used before the user allows it, and only then it is in [`Status::caps`], too.
+    pub untested: Caps,
+    /// The slowest and the fastest speed the fans can be told, in rpm.
+    pub fan_range: Option<[u16; 2]>,
+    /// The lowest and the highest limit the processor can be given, in watts.
+    pub cpu_range: Option<[u8; 2]>,
+    /// What the processor draws, where only the service may ask.
+    pub cpu_watts: Option<f32>,
     pub profile: Option<Profile>,
     pub fan_state: Option<FanState>,
     /// The speeds the service is asking for; `None` while the firmware decides.
@@ -112,6 +122,11 @@ pub struct Status {
 }
 
 impl Status {
+    /// The profile whose settings count: the current one, or Balanced where there are none.
+    pub fn active_profile(&self) -> Profile {
+        self.profile.unwrap_or(Profile::Balanced)
+    }
+
     pub fn to_text(&self) -> String {
         let mut w = Writer::default();
         w.put("version", &self.version);
@@ -122,6 +137,10 @@ impl Status {
         for (name, on) in caps.named() {
             w.put(format_args!("can.{name}"), yes_no(*on));
         }
+        w.put("untested", self.untested.words());
+        w.put_some("fan.range", self.fan_range.map(|[low, high]| format!("{low} {high}")));
+        w.put_some("cpu.range", self.cpu_range.map(|[low, high]| format!("{low} {high}")));
+        w.put_some("cpu.watts", self.cpu_watts.map(|v| format!("{v:.1}")));
         w.put_some("profile", self.profile);
         w.put_some("fan.state", self.fan_state);
         w.put_some("fan.target", self.fan_target.map(|t| format!("{} {}", t[0], t[1])));
@@ -163,6 +182,10 @@ impl Status {
                 "board" => value.clone_into(&mut s.board),
                 "module" => s.module = parse_yes_no(value)?,
                 "module.note" => s.module_note = Some(value.to_owned()),
+                "untested" => s.untested = Caps::from_words(value),
+                "fan.range" => s.fan_range = Some(two(value)?),
+                "cpu.range" => s.cpu_range = Some(two(value)?),
+                "cpu.watts" => s.cpu_watts = Some(number(value)?),
                 "profile" => s.profile = Some(value.parse()?),
                 "fan.state" => s.fan_state = Some(value.parse()?),
                 "fan.target" => s.fan_target = Some(two(value)?),
@@ -204,6 +227,37 @@ impl Status {
 }
 
 impl Caps {
+    /// The ones it has, by the names the kernel module knows them by.
+    pub fn words(mut self) -> String {
+        self.named().into_iter().filter(|(_, on)| **on).map(|(name, _)| name).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The same by names for people.
+    pub fn names(self) -> Vec<&'static str> {
+        [
+            (self.profile, "performance profile"),
+            (self.fans, "fans"),
+            (self.lighting, "keyboard light"),
+            (self.cpu_limit, "processor limit"),
+            (self.gpu_boost, "graphics power"),
+            (self.charge, "charge limit"),
+            (self.mux, "graphics switch"),
+            (self.key, "OMEN key"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect()
+    }
+
+    /// Words nobody here knows are skipped.
+    pub fn from_words(words: &str) -> Caps {
+        let mut caps = Caps::default();
+        for (name, on) in caps.named() {
+            *on = words.split_whitespace().any(|word| word == name);
+        }
+        caps
+    }
+
     /// What each is called in the text form.
     fn named(&mut self) -> [(&'static str, &mut bool); 8] {
         [
@@ -226,8 +280,11 @@ where
     value.parse().map_err(|e| format!("\"{value}\": {e}"))
 }
 
-fn two(value: &str) -> Result<[u16; 2], String> {
-    let v: Result<Vec<u16>, String> = value.split_whitespace().map(number).collect();
+fn two<T: FromStr>(value: &str) -> Result<[T; 2], String>
+where
+    T::Err: Display,
+{
+    let v: Result<Vec<T>, String> = value.split_whitespace().map(number).collect();
     v?.try_into().map_err(|_| format!("\"{value}\" is not two numbers"))
 }
 
@@ -253,6 +310,10 @@ mod tests {
                 mux: true,
                 key: true,
             },
+            untested: Caps { fans: true, charge: true, ..Caps::default() },
+            fan_range: Some([2000, 6200]),
+            cpu_range: Some([30, 60]),
+            cpu_watts: Some(23.4),
             profile: Some(Profile::Performance),
             fan_state: Some(FanState::HeatFloor),
             fan_target: Some([4500, 3700]),
@@ -271,6 +332,26 @@ mod tests {
         for s in [Status::default(), gpu(Gpu::Asleep), gpu(Gpu::Idle), full] {
             assert_eq!(Status::parse(&s.to_text()), Ok(s));
         }
+    }
+
+    #[test]
+    fn abilities_are_a_list_of_words() {
+        let some = Caps { fans: true, gpu_boost: true, ..Caps::default() };
+        assert_eq!(some.words(), "fans gpu_boost");
+        assert_eq!(Caps::from_words("gpu_boost sensors  fans\n"), some, "words of a newer module are skipped");
+        assert_eq!(Caps::from_words(""), Caps::default());
+    }
+
+    #[test]
+    fn abilities_have_names_for_people() {
+        let some = Caps { fans: true, gpu_boost: true, charge: true, ..Caps::default() };
+        assert_eq!(some.names(), ["fans", "graphics power", "charge limit"]);
+    }
+
+    #[test]
+    fn a_laptop_without_profiles_runs_like_balanced() {
+        let with = |profile| Status { profile, ..Status::default() }.active_profile();
+        assert_eq!((with(None), with(Some(Profile::Eco))), (Profile::Balanced, Profile::Eco));
     }
 
     #[test]

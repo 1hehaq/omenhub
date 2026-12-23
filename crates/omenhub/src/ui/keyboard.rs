@@ -10,6 +10,9 @@ use rune::{Color, Cursor, Drag, El, Icon, Live, LiveRev, Phase, Shape, TextStyle
 use crate::app::App;
 use crate::icons;
 
+/// The mainboard of the laptop whose keys are drawn here.
+pub const DRAWN: &str = "8BCD";
+
 /// One key, in units of a letter key's width from the top left.
 #[derive(Clone, Copy, Debug)]
 struct Cap {

@@ -34,6 +34,8 @@ pub enum Absence {
     Forbidden,
 }
 
+/// One or two a second, so their size does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
     Connected,

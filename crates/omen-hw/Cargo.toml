@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Reads the sensors and drives the controls of an OMEN 16 through sysfs and NVML"
+description = "Reads the sensors and drives the controls of HP OMEN and Victus laptops through sysfs and NVML"
 
 [features]
 # A copy of a real laptop's sensor tree that tests can change.

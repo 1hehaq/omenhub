@@ -26,7 +26,7 @@ The window cannot reach the service.
 |---|---|
 | the service is not installed | Install the package. Running `omenhub` from the source directory alone only shows readings. |
 | until the omenhub service runs | Press *Start service*, or run `sudo systemctl start omenhubd`. To have it after every restart, switch on *Settings → Start with the laptop*. |
-| your account is not in the wheel group | `sudo usermod -aG wheel <name>`, then log in again. This also lets the account use `sudo` on most systems. |
+| your account is not one of the administrators | `sudo usermod -aG wheel <name>`, then log in again. This also lets the account use `sudo` on most systems. |
 
 ## "The kernel module is not loaded"
 
@@ -37,7 +37,7 @@ The window says why.
 | The headers of the kernel are not installed | Install the package that belongs to your kernel, `linux-headers` or one with a similar name. Then restart. |
 | It could not be built | `/var/lib/omenhub-module/build.log` has the compiler's words. A new kernel may have changed something the module uses. |
 | Secure Boot only lets signed modules in | Sign the module with your own key, or switch Secure Boot off in the BIOS. |
-| This laptop's mainboard is not one it knows | The module is written for the OMEN 16-xd0xxx, mainboard `8BCD`. Others use the same commands with other meanings, so it stays out. |
+| This is not an OMEN or Victus laptop | The module is written for these and stays out of all others. |
 | The mark that keeps a crash from repeating could not be written | The disk is full or can only be read. Without that mark the module is not loaded. |
 | The laptop went down within a minute | Look at `journalctl -b -1 -k` first. To try again, delete `/var/lib/omenhub-module/loading` and restart. |
 
@@ -46,6 +46,14 @@ After you fixed it, this loads the module without a restart:
 ```bash
 sudo systemctl restart omenhub-module.service
 ```
+
+## "Not tried on this model yet"
+
+omenhub knows the commands, but nobody has reported whether they work on this mainboard. *Settings → Use
+untried controls* uses them all the same. Try the fans first: choose *Maximum* under *Cooling* and
+listen, then go back to *Automatic*. If anything behaves oddly, switch the permission off, which gives
+everything back to the firmware, and please [report it](#reporting-a-problem). If it works, please
+report that, too, and the next version will not ask any more.
 
 ## Fans
 
@@ -84,10 +92,10 @@ echo auto | sudo tee /sys/devices/platform/omenhub/charge_mode
 
 ## Graphics
 
-**The NVIDIA chip never sleeps.** omenhub does not wake it and stops asking when it idles. `omenctl`
-shows its state. Whatever else uses it is listed by `nvidia-smi`, which wakes it too.
+**The discrete chip never sleeps.** omenhub does not wake it and stops asking when it idles. `omenctl`
+shows its state. What uses one from NVIDIA is listed by `nvidia-smi`, which wakes it too.
 
-**The screen stays black after switching to NVIDIA only.** The desktop did not find the NVIDIA chip. Press
+**The screen stays black after switching to Discrete only.** The desktop did not find that chip. Press
 Ctrl+Alt+F3 for a text console, log in, run `omenctl graphics hybrid`, and restart.
 
 ## Messages in the kernel log
@@ -100,8 +108,8 @@ puts the firmware back into a state the driver knows.
 
 ## Reporting a problem
 
-*Settings → About → Copy details* puts the versions and the laptop's type on the clipboard. It has no
-serial numbers. These say what the service and the module did since the start:
+*Settings → About → Copy details* puts the versions, the laptop's type and its controls on the clipboard.
+It has no serial numbers. These say what the service and the module did since the start:
 
 ```bash
 journalctl -b -u omenhubd -u omenhub-module

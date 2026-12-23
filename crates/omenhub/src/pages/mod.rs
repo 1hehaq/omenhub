@@ -10,9 +10,9 @@ mod performance;
 mod settings;
 
 use omen_core::wire::Request;
-use omen_core::{FanState, Profile, Status};
+use omen_core::{Caps, FanState, Profile, Status};
 use rune::{El, Icon, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, SegmentedControl, Select};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Dialog, SegmentedControl, Select};
 
 pub use lighting::zone_color;
 
@@ -36,7 +36,7 @@ pub fn view(s: &App, look: &'static Look, panel: f32, overlays: &mut Vec<El>) ->
         Page::Graphics => graphics::view(s, look, width, &mut parts, overlays),
         Page::Display => display::view(s, look, width, &mut parts, overlays),
         Page::Battery => battery::view(s, look, width, &mut parts, overlays),
-        Page::Settings => settings::view(s, look, &mut parts),
+        Page::Settings => settings::view(s, look, &mut parts, overlays),
     }
     ui::page(s.page.title(), parts)
 }
@@ -57,7 +57,7 @@ fn notices(s: &App, look: &Look) -> Vec<El> {
         let callout = match absence {
             Absence::Missing => callout.description("Nothing can be changed yet, because the omenhub service is not installed."),
             Absence::Forbidden => {
-                callout.description("Only administrators may change how this laptop runs, and your account is not in the wheel group.")
+                callout.description("Only administrators may change how this laptop runs, and your account is not one of them.")
             }
             Absence::Stopped => callout
                 .description("Nothing can be changed until the omenhub service runs.")
@@ -67,8 +67,29 @@ fn notices(s: &App, look: &Look) -> Vec<El> {
     } else if s.service == Service::Here && !s.status.module {
         let why = s.status.module_note.as_deref().unwrap_or("Fans, lighting and power limits can only be watched.");
         notices.push(Callout::neutral().title("The kernel module is not loaded").description(why).build(k).key("module"));
+    } else if let Some(title) = untried(s) {
+        let open = Button::new("Open Settings")
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .on_press(|s: &mut App| s.open(Page::Settings))
+            .build(k);
+        let words = "The laptop's firmware keeps this to itself until you allow untried controls in Settings.";
+        notices.push(Callout::neutral().title(title).description(words).action(open).build(k).key("untried"));
     }
     notices
+}
+
+/// What this page could do if the user allowed it.
+fn untried(s: &App) -> Option<&'static str> {
+    let c = s.status.untested;
+    let (it_is, title) = match s.page {
+        Page::Performance => (c.cpu_limit || c.gpu_boost, "Power limits have not been tried on this model yet"),
+        Page::Cooling => (c.fans, "Fan control has not been tried on this model yet"),
+        Page::Lighting => (c.lighting, "The keyboard's light has not been tried on this model yet"),
+        Page::Battery => (c.charge, "The charge limit has not been tried on this model yet"),
+        _ => (false, ""),
+    };
+    (it_is && !s.settings.untested).then_some(title)
 }
 
 /// What the service's warning is about.
@@ -126,6 +147,9 @@ pub fn toolbar(s: &App, look: &Look, panel: f32) -> El {
 }
 
 fn profile_switch(s: &App, look: &Look) -> El {
+    if !has_profiles(s) {
+        return row().key("profile");
+    }
     let running = PROFILES.iter().position(|p| Some(p.0) == s.status.profile);
     SegmentedControl::new(&PROFILES.map(|p| p.1), running)
         .key("profile")
@@ -151,6 +175,47 @@ fn profile_name(profile: Profile) -> &'static str {
 /// Whether a control does anything: the service is there and the machine has it.
 pub fn can(s: &App, capable: bool) -> bool {
     s.service == Service::Here && capable
+}
+
+/// Whether a page has to show a control of the firmware. It does not if this laptop has none like it,
+/// but as long as nobody can say, it does.
+fn has(s: &App, control: fn(&Caps) -> bool) -> bool {
+    s.service != Service::Here || !s.status.module || control(&s.status.caps) || control(&s.status.untested)
+}
+
+/// The same for the profiles, which the kernel offers by itself.
+fn has_profiles(s: &App) -> bool {
+    s.service != Service::Here || s.status.caps.profile
+}
+
+/// Asks before something is done that needs a thought.
+struct Question<'a> {
+    key: &'static str,
+    open: bool,
+    title: &'a str,
+    words: &'a str,
+    yes: &'a str,
+}
+
+impl Question<'_> {
+    fn build(self, k: &rune_kit::Kit, overlays: &mut Vec<El>, act: impl Fn(&mut App) + 'static) {
+        let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).on_press(|s: &mut App| s.asking = None).build(k);
+        let yes = Button::new(self.yes)
+            .variant(ButtonVariant::Contrast)
+            .on_press(move |s: &mut App| {
+                s.asking = None;
+                act(s);
+            })
+            .build(k);
+        Dialog::new(self.key, self.title)
+            .description(self.words)
+            .width(420.0)
+            .fit()
+            .open(self.open)
+            .on_close(|s: &mut App| s.asking = None)
+            .footer(row().w_full().gap(8.0).justify_end().child(cancel).child(yes))
+            .build(k, overlays);
+    }
 }
 
 /// A menu. Rune leaves it to the app to remember whether one is open, and without that it never
@@ -245,6 +310,32 @@ mod tests {
         assert_eq!(notices(&s, Look::of(true)).len(), 0);
         s.service = Service::Here;
         assert_eq!(notices(&s, Look::of(true)).len(), 1, "now it is known that there is no module");
+    }
+
+    #[test]
+    fn a_page_says_what_it_could_do_and_why_it_does_not() {
+        let mut s = App::new(Machine::default(), Prefs::default());
+        s.service = Service::Here;
+        s.status = Status { module: true, untested: Caps { fans: true, charge: true, ..Caps::default() }, ..Status::default() };
+        let mut said = |page, allowed| {
+            (s.page, s.settings.untested) = (page, allowed);
+            notices(&s, Look::of(true)).len()
+        };
+        assert_eq!([Page::Cooling, Page::Battery, Page::Performance, Page::Overview].map(|p| said(p, false)), [1, 1, 0, 0]);
+        assert_eq!(said(Page::Cooling, true), 0, "it is allowed");
+    }
+
+    #[test]
+    fn a_control_that_no_laptop_like_this_has_is_not_shown() {
+        let mut s = App::new(Machine::default(), Prefs::default());
+        let fans = |s: &App| has(s, |c| c.fans);
+        assert!(fans(&s) && has_profiles(&s), "nobody has been asked yet");
+        s.service = Service::Here;
+        assert!(fans(&s), "without the module nobody knows");
+        s.status.module = true;
+        assert!(!fans(&s) && !has_profiles(&s));
+        s.status.untested.fans = true;
+        assert!(fans(&s), "it is there, if only untried");
     }
 
     #[test]

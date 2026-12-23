@@ -2,10 +2,11 @@ use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use crate::text::{Writer, pairs, parse_yes_no, yes_no};
-use crate::{Curve, RPM_FLOOR, RPM_TOP, Rgb, Status};
+use crate::{Curve, FAN_RANGE, RPM_FLOOR, RPM_LIMIT, Rgb, Status};
 
-/// The CPU package limits OMEN Gaming Hub itself sends on board `8BCD`, in watts.
-pub const CPU_LIMIT_WATTS: RangeInclusive<u8> = 30..=60;
+/// Limits that make sense for some laptop's processor, in watts. Those of the one at hand are in
+/// [`Status::cpu_range`].
+const CPU_LIMIT_WATTS: RangeInclusive<u8> = 5..=250;
 
 /// Where charging may be told to stop, in percent.
 pub const CHARGE_LIMIT: RangeInclusive<u8> = 50..=95;
@@ -55,13 +56,18 @@ choices! {
 }
 
 impl Profile {
-    /// The name in `/sys/firmware/acpi/platform_profile`.
-    pub const fn platform(self) -> &'static str {
+    /// The kernel's names for it. Every laptop has one of them, and the first it has fits best.
+    const fn names(self) -> &'static [&'static str] {
         match self {
-            Profile::Eco => "low-power",
-            Profile::Balanced => "balanced",
-            Profile::Performance => "performance",
+            Profile::Eco => &["low-power", "quiet", "cool"],
+            Profile::Balanced => &["balanced"],
+            Profile::Performance => &["performance"],
         }
+    }
+
+    /// The name on this laptop, out of those in `/sys/firmware/acpi/platform_profile_choices`.
+    pub fn platform(self, choices: &str) -> Option<&'static str> {
+        self.names().iter().copied().find(|name| choices.split_whitespace().any(|c| c == *name))
     }
 
     /// The GPU switches, cTGP and PPAB, that the `hp-wmi` driver sets along with this profile.
@@ -74,7 +80,7 @@ impl Profile {
     }
 
     pub fn from_platform(s: &str) -> Option<Profile> {
-        Profile::ALL.iter().copied().find(|p| p.platform() == s)
+        Profile::ALL.iter().copied().find(|p| p.names().contains(&s))
     }
 }
 
@@ -154,7 +160,8 @@ pub struct Tuning {
 }
 
 impl Tuning {
-    pub fn builtin(profile: Profile) -> Tuning {
+    /// What a profile comes with, for fans that reach `top` rpm.
+    pub fn builtin(profile: Profile, top: u16) -> Tuning {
         let (cpu_curve, gpu_curve, manual) = match profile {
             Profile::Eco => (
                 Curve::builtin(&[(45, 2000), (60, 2500), (72, 3400), (82, 4600), (90, 5600), (95, 6200)]),
@@ -174,9 +181,9 @@ impl Tuning {
         };
         Tuning {
             fan_mode: FanMode::Auto,
-            cpu_curve,
-            gpu_curve,
-            manual: [manual; 2],
+            cpu_curve: cpu_curve.stretched(FAN_RANGE[1], top),
+            gpu_curve: gpu_curve.stretched(FAN_RANGE[1], top),
+            manual: [top.min(manual); 2],
             cpu_limit: None,
             gpu_boost: GpuBoost::Profile,
         }
@@ -243,15 +250,18 @@ pub struct Settings {
     pub lighting: Lighting,
     pub battery: Battery,
     pub automation: Automation,
+    /// Whether to use the controls in [`Status::untested`] all the same.
+    pub untested: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            profiles: [Profile::Eco, Profile::Balanced, Profile::Performance].map(Tuning::builtin),
+            profiles: [Profile::Eco, Profile::Balanced, Profile::Performance].map(|p| Tuning::builtin(p, FAN_RANGE[1])),
             lighting: Lighting::default(),
             battery: Battery::default(),
             automation: Automation::default(),
+            untested: false,
         }
     }
 }
@@ -272,6 +282,43 @@ impl Settings {
         }
         let colors = status.colors.filter(|c| *c != [Rgb::BLACK; 4]).unwrap_or(self.lighting.colors);
         Lighting { on: status.lit.unwrap_or(true), colors, ..Lighting::default() }
+    }
+
+    /// Whether this laptop's fans and processor can do all of it. The error names what they cannot.
+    pub fn check(&self, status: &Status) -> Result<(), String> {
+        for &p in Profile::ALL {
+            let t = self.tuning(p);
+            let speeds = |c: &Curve| c.points().iter().map(|p| p.rpm).collect();
+            let all: [(&str, Vec<u16>); 3] =
+                [("cpu", speeds(&t.cpu_curve)), ("gpu", speeds(&t.gpu_curve)), ("manual", t.manual.to_vec())];
+            for (key, speeds) in all {
+                for rpm in speeds {
+                    allowed(rpm, status.fan_range, " rpm").map_err(|e| format!("{p}.fan.{key}: {e}"))?;
+                }
+            }
+            if let Some(watts) = t.cpu_limit {
+                allowed(watts, status.cpu_range, " W").map_err(|e| format!("{p}.cpu.limit: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Brings settings from another laptop, or from before anything was known about this one, to
+    /// what its fans and its processor can do.
+    pub fn fit(&mut self, status: &Status) {
+        for &p in Profile::ALL {
+            let t = self.tuning_mut(p);
+            if let Some(range) = status.fan_range {
+                let (usual, own) = (Tuning::builtin(p, FAN_RANGE[1]), Tuning::builtin(p, range[1]));
+                let fit = |c: &Curve, usual: &Curve, own: Curve| if c == usual { own } else { c.within(range) };
+                t.cpu_curve = fit(&t.cpu_curve, &usual.cpu_curve, own.cpu_curve);
+                t.gpu_curve = fit(&t.gpu_curve, &usual.gpu_curve, own.gpu_curve);
+                t.manual = t.manual.map(|rpm| rpm.max(range[0]).min(range[1]));
+            }
+            if let Some([least, most]) = status.cpu_range {
+                t.cpu_limit = t.cpu_limit.map(|watts| watts.max(least).min(most));
+            }
+        }
     }
 
     /// Reads a document. Keys it does not have keep their defaults and keys it does not know are
@@ -297,6 +344,7 @@ impl Settings {
                 "battery.limit" => s.battery.limit = optional(value, "off", |v| in_range(v, CHARGE_LIMIT, " %")).map_err(named)?,
                 "auto.ac" => s.automation.on_ac = optional(value, "off", str::parse).map_err(named)?,
                 "auto.battery" => s.automation.on_battery = optional(value, "off", str::parse).map_err(named)?,
+                "untested.allow" => s.untested = parse_yes_no(value).map_err(named)?,
                 _ => {}
             }
         }
@@ -326,6 +374,7 @@ impl Settings {
         w.put("battery.limit", or_word(self.battery.limit, "off"));
         w.put("auto.ac", or_word(self.automation.on_ac, "off"));
         w.put("auto.battery", or_word(self.automation.on_battery, "off"));
+        w.put("untested.allow", yes_no(self.untested));
         w.finish()
     }
 }
@@ -337,7 +386,7 @@ fn tuning_key(t: &mut Tuning, key: &str, value: &str) -> Result<(), String> {
         "fan.gpu" => t.gpu_curve = value.parse()?,
         "fan.manual" => {
             let speeds: Result<Vec<u16>, String> =
-                value.split_whitespace().map(|v| in_range(v, RPM_FLOOR..=RPM_TOP, " rpm")).collect();
+                value.split_whitespace().map(|v| in_range(v, RPM_FLOOR..=RPM_LIMIT, " rpm")).collect();
             t.manual = speeds?.try_into().map_err(|_| format!("\"{value}\" is not two speeds"))?;
         }
         "cpu.limit" => t.cpu_limit = optional(value, "default", |v| in_range(v, CPU_LIMIT_WATTS, " W"))?,
@@ -358,6 +407,14 @@ where
 {
     let v: T = value.parse().map_err(|_| format!("\"{value}\" is not a number"))?;
     if range.contains(&v) { Ok(v) } else { Err(format!("{v}{unit} is outside {}–{}{unit}", range.start(), range.end())) }
+}
+
+/// Whether a value is in the range this laptop has, if that is known.
+fn allowed<T: PartialOrd + std::fmt::Display>(v: T, range: Option<[T; 2]>, unit: &str) -> Result<(), String> {
+    match range {
+        Some([low, high]) if v < low || v > high => Err(format!("{v}{unit} is outside {low}–{high}{unit}")),
+        _ => Ok(()),
+    }
 }
 
 fn optional<T>(value: &str, none: &str, parse: impl Fn(&str) -> Result<T, String>) -> Result<Option<T>, String> {
@@ -391,6 +448,7 @@ mod tests {
         };
         s.battery.limit = Some(80);
         s.automation.on_battery = Some(Profile::Eco);
+        s.untested = true;
         s
     }
 
@@ -418,16 +476,62 @@ mod tests {
     }
 
     #[test]
-    fn out_of_range_cpu_limit_is_refused() {
-        for (value, good) in [("29", false), ("30", true), ("60", true), ("61", false), ("0", false), ("-1", false)] {
+    fn a_senseless_cpu_limit_is_refused() {
+        for (value, good) in [("4", false), ("5", true), ("250", true), ("251", false), ("0", false), ("-1", false)] {
             let parsed = Settings::parse(&format!("eco.cpu.limit = {value}"));
             assert_eq!(parsed.is_ok(), good, "{value} W gave {parsed:?}");
         }
         assert_eq!(Settings::parse("eco.cpu.limit = default"), Ok(Settings::default()));
         assert_eq!(
-            Settings::parse("eco.cpu.limit = 61").expect_err("too high"),
-            "eco.cpu.limit: 61 W is outside 30–60 W"
+            Settings::parse("eco.cpu.limit = 251").expect_err("too high"),
+            "eco.cpu.limit: 251 W is outside 5–250 W"
         );
+    }
+
+    #[test]
+    fn what_this_laptop_cannot_do_is_refused_by_name() {
+        let small = Status { fan_range: Some([2000, 5500]), cpu_range: Some([15, 45]), ..Status::default() };
+        assert!(Settings::default().check(&small).is_err(), "the usual curves are too fast for these fans");
+        let mut fitting = Settings::default();
+        fitting.fit(&small);
+        for (line, why) in [
+            ("eco.fan.cpu = 40:2000 90:5500", None),
+            ("eco.fan.manual = 2000 5500", None),
+            ("eco.cpu.limit = 45", None),
+            ("eco.fan.cpu = 40:2000 90:5600", Some("eco.fan.cpu: 5600 rpm is outside 2000–5500 rpm")),
+            ("balanced.fan.gpu = 40:2000 90:9000", Some("balanced.fan.gpu: 9000 rpm is outside 2000–5500 rpm")),
+            ("performance.fan.manual = 3000 5501", Some("performance.fan.manual: 5501 rpm is outside 2000–5500 rpm")),
+            ("eco.cpu.limit = 46", Some("eco.cpu.limit: 46 W is outside 15–45 W")),
+        ] {
+            let changed = Settings::parse(&(fitting.to_text() + line)).expect(line);
+            assert_eq!(changed.check(&small).err().as_deref(), why, "{line}");
+        }
+        // Without its module nothing is known about a laptop, and its settings still are its own.
+        let far = Settings::parse("eco.fan.manual = 9000 9000\neco.cpu.limit = 200").expect("valid");
+        assert_eq!(far.check(&Status::default()), Ok(()));
+    }
+
+    #[test]
+    fn settings_are_made_to_fit_the_laptop() {
+        let small = Status { fan_range: Some([2000, 5500]), cpu_range: Some([15, 45]), ..Status::default() };
+        let mut s = changed();
+        s.fit(&small);
+        assert_eq!(s.check(&small), Ok(()));
+        let t = s.tuning(Profile::Performance);
+        assert_eq!((t.cpu_curve.to_string().as_str(), t.manual, t.cpu_limit), ("40:2500 90:5500", [2100, 5500], Some(45)));
+        // A curve nobody changed is the one for these fans, and not the usual one cut off.
+        assert_eq!(t.gpu_curve, Tuning::builtin(Profile::Performance, 5500).gpu_curve);
+        assert_eq!(s.tuning(Profile::Eco), &Tuning::builtin(Profile::Eco, 5500));
+
+        let big = Status { fan_range: Some([2000, 7000]), cpu_range: Some([30, 120]), ..Status::default() };
+        let mut s = changed();
+        s.fit(&big);
+        assert_eq!(s.tuning(Profile::Eco).cpu_curve, Tuning::builtin(Profile::Eco, 7000).cpu_curve);
+        assert_eq!(s.tuning(Profile::Performance).cpu_curve, changed().tuning(Profile::Performance).cpu_curve);
+
+        let mut s = changed();
+        s.fit(&Status::default());
+        assert_eq!(s, changed(), "nothing is known, so nothing changes");
     }
 
     #[test]
@@ -450,13 +554,16 @@ mod tests {
     }
 
     #[test]
-    fn built_in_curves_obey_their_own_rules() {
-        for t in Settings::default().profiles {
+    fn built_in_tunings_obey_their_own_rules_whatever_the_fans_reach() {
+        for (&p, top) in Profile::ALL.iter().flat_map(|p| [3000, 4500, 5500, 6200, 6300, 7000].map(|top| (p, top))) {
+            let t = Tuning::builtin(p, top);
             for c in [t.cpu_curve, t.gpu_curve] {
+                assert_eq!(c.points().last().map(|p| p.rpm), Some(top), "all the fans have, once it is hot");
                 assert_eq!(Curve::new(c.points().to_vec()), Ok(c));
             }
-            assert!(t.manual.iter().all(|m| (RPM_FLOOR..=RPM_TOP).contains(m)));
+            assert!(t.manual.iter().all(|m| (RPM_FLOOR..=top).contains(m)));
         }
+        assert_eq!(Settings::default().profiles[1].cpu_curve.to_string(), "45:2200 55:2800 65:3600 75:4600 85:5600 92:6200");
     }
 
     #[test]
@@ -482,10 +589,21 @@ mod tests {
     }
 
     #[test]
-    fn profiles_map_to_the_kernel_names_and_back() {
-        for &p in Profile::ALL {
-            assert_eq!(Profile::from_platform(p.platform()), Some(p));
+    fn each_laptop_has_its_own_names_for_the_profiles() {
+        // As `hp-wmi` offers them on newer OMENs, on Victus, on older OMENs and on other laptops.
+        for (choices, eco) in [
+            ("low-power balanced performance", "low-power"),
+            ("quiet balanced performance", "quiet"),
+            ("cool balanced performance", "cool"),
+            ("cool quiet balanced performance", "quiet"),
+        ] {
+            assert_eq!(Profile::Eco.platform(choices), Some(eco), "{choices}");
+            for &p in Profile::ALL {
+                assert_eq!(p.platform(choices).and_then(Profile::from_platform), Some(p), "{choices}");
+            }
         }
-        assert_eq!(Profile::from_platform("cool"), None);
+        assert_eq!(Profile::Eco.platform("balanced performance"), None);
+        assert_eq!(Profile::from_platform("cool"), Some(Profile::Eco));
+        assert_eq!(Profile::from_platform("custom"), None, "drivers that disagree");
     }
 }

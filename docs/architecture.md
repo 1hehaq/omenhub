@@ -39,8 +39,14 @@ them in `/var/lib/omenhub/settings`, applies them and tells every client. The se
 messages are lines of text and are described in `crates/omen-core/src/settings.rs` and `wire.rs`.
 
 **The module only knows what is safe to ask.** Every value is checked again in the kernel. Speeds
-below 2000 rpm, power limits outside 30 to 60 W and the battery modes that switch the laptop off
-cannot be expressed. It loads on mainboard `8BCD` and nowhere else.
+below 2000 rpm or above what the BIOS names as the fans' top, power limits outside the range that HP
+gave the model, and the battery modes that switch the laptop off cannot be expressed. It loads on HP's
+OMEN and Victus laptops and nowhere else.
+
+**What nobody has tried stays locked.** The module knows which controls work on which mainboard, and
+names the others in the file `untested`. The service leaves those to the firmware until you allow them
+in the settings, and gives everything back if you take that back. Reading is harmless and always
+allowed. The lock sits in `crates/omen-hw/src/controls.rs`, which every write has to pass.
 
 **The desktop is only asked.** Each kind of desktop has its own way to see and set its screens, and
 `crates/omenhub/src/screens` speaks four of them. For the OMEN key the service reads that one input
@@ -61,7 +67,7 @@ anything, so that every rule is tested with a simulated clock. `drive.rs` carrie
 | Rule | |
 |---|---|
 | Never below 2000 rpm | in the module, too |
-| 85 °C and above, on either chip | at least 4500 rpm, whatever the curve or you say |
+| 85 °C and above, on either chip | at least 4500 rpm, or all that slower fans have, whatever the curve or you say |
 | 95 °C for 10 seconds | full speed, until it has been below 85 °C for 30 seconds |
 | No temperature three times in a row | back to the firmware, which has sensors of its own |
 | A warm fan stands still for 10 seconds, or three writes fail | full speed and a warning |

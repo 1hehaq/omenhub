@@ -1,4 +1,4 @@
-//! Control panel for HP OMEN 16 laptops on Linux.
+//! Control panel for HP OMEN and Victus laptops on Linux.
 
 mod app;
 mod desktop;

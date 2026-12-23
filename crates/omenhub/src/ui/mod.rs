@@ -153,7 +153,7 @@ impl Choice<'_> {
             let rest = ring("ring", c.border_muted, 0.5).group_opacity(1.0, 0.0);
             card.child(rest).child(ring("hover", c.border_strong, 1.0).group_opacity(0.0, 1.0))
         };
-        if self.enabled { card.cursor(Cursor::Pointer).on_press(move |s: &mut App| pick(s)) } else { card.opacity(0.55) }
+        if self.enabled { card.cursor(Cursor::Pointer).on_press(move |s: &mut App| pick(s)) } else { card.aria_disabled(true).opacity(0.55) }
     }
 }
 

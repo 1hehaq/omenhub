@@ -19,8 +19,7 @@ pub use curve::{Curve, MAX_POINTS, MIN_POINTS, Point, TEMP_MAX, TEMP_MIN};
 pub use effects::{ZONE_POSITION, frame, is_animated};
 pub use rgb::Rgb;
 pub use settings::{
-    Automation, Battery, CHARGE_LIMIT, CPU_LIMIT_WATTS, Effect, FanMode, GpuBoost, Lighting, Profile, Settings,
-    Tuning, Zone,
+    Automation, Battery, CHARGE_LIMIT, Effect, FanMode, GpuBoost, Lighting, Profile, Settings, Tuning, Zone,
 };
 pub use status::{Caps, FanState, Gpu, GpuSample, Mux, Status};
 pub use text::pairs;
@@ -29,9 +28,15 @@ pub use text::pairs;
 /// stopped after the firmware's own keep-alive lapses, so there is no "off".
 pub const RPM_FLOOR: u16 = 2000;
 
-/// The fastest speed that can be set by hand. The driver takes its ceiling from the fan table in the
-/// BIOS, which is 6200 or 6300 rpm depending on the version; [`FanMode::Max`] has no ceiling.
-pub const RPM_TOP: u16 = 6200;
+/// Faster than the fans of any laptop. How fast the ones at hand go is in [`Status::fan_range`].
+pub const RPM_LIMIT: u16 = 10_000;
+
+/// What the fans can be told as long as nothing else is known. The built-in curves are made for it.
+/// [`FanMode::Max`] has no such limit.
+pub const FAN_RANGE: [u16; 2] = [RPM_FLOOR, 6200];
+
+/// The limits a processor can be given, in watts, as long as nothing else is known.
+pub const CPU_RANGE: [u8; 2] = [30, 60];
 
 /// From this many °C on, the service never runs the fans slower than this, whatever was asked.
 pub const HEAT_FLOOR: (u8, u16) = (85, 4500);

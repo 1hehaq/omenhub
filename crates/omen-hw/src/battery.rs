@@ -76,6 +76,13 @@ fn read(dir: &Path) -> Option<Battery> {
     if number::<u8>(&dir.join("present")) == Some(0) {
         return None;
     }
+    // Some batteries count in ampere-hours. What makes them watt-hours is the voltage they were
+    // made for, and what makes amperes watts is the one now.
+    let volts = micro("voltage_now");
+    let made_for = micro("voltage_min_design").or(volts);
+    let energy = |name: &str| {
+        micro(&format!("energy_{name}")).or_else(|| Some(micro(&format!("charge_{name}"))? * made_for?))
+    };
     Some(Battery {
         percent: number::<u8>(&dir.join("capacity"))?.min(100),
         charge: match text(&dir.join("status")).as_deref() {
@@ -85,11 +92,11 @@ fn read(dir: &Path) -> Option<Battery> {
             Some("Not charging") => Charge::Idle,
             _ => Charge::Unknown,
         },
-        watts: micro("power_now").map(f32::abs),
-        volts: micro("voltage_now"),
-        energy: micro("energy_now"),
-        energy_full: micro("energy_full"),
-        energy_design: micro("energy_full_design"),
+        watts: micro("power_now").or_else(|| Some(micro("current_now")? * volts?)).map(f32::abs),
+        volts,
+        energy: energy("now"),
+        energy_full: energy("full"),
+        energy_design: energy("full_design"),
         cycles: number(&dir.join("cycle_count")).filter(|&c| c > 0),
     })
 }
@@ -111,6 +118,27 @@ mod tests {
         assert!((b.health().expect("health") - 0.7628).abs() < 1e-3);
         assert_eq!(b.cycles, None, "0 means the firmware does not count");
         assert_eq!(b.hours_left(100), None);
+    }
+
+    #[test]
+    fn a_battery_that_counts_in_ampere_hours() {
+        let f = Fixture::new();
+        for file in ["energy_now", "energy_full", "energy_full_design", "power_now"] {
+            f.remove(&format!("{BAT}/{file}"));
+        }
+        for (file, value) in [
+            ("charge_now", "2000000"),
+            ("charge_full", "4000000"),
+            ("charge_full_design", "5000000"),
+            ("current_now", "-1500000"),
+            ("voltage_now", "16000000"),
+            ("voltage_min_design", "15400000"),
+        ] {
+            f.set(&format!("{BAT}/{file}"), value);
+        }
+        let b = power(&f.root()).0.expect("a battery");
+        assert_eq!((b.energy, b.energy_full, b.energy_design), (Some(30.8), Some(61.6), Some(77.0)));
+        assert_eq!((b.watts, b.volts), (Some(24.0), Some(16.0)));
     }
 
     #[test]

@@ -86,7 +86,7 @@ modprobe -q wmi
 if ! why=$(insmod "$module" 2>&1); then
   rm -f "$mark"
   case $why in
-    *"No such device"*) leave_out "This laptop's mainboard is not one it knows." ;;
+    *"No such device"*) leave_out "This is not an HP OMEN or Victus laptop." ;;
     *"Key was rejected"* | *"not permitted"*) leave_out "Secure Boot only lets signed modules in, and this one is not signed." ;;
     *) leave_out "The kernel refused it: ${why##*: }." ;;
   esac

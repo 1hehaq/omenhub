@@ -5,6 +5,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use omen_core::Caps;
+
 use crate::Root;
 
 const JOURNAL: &str = "writes";
@@ -24,10 +26,13 @@ impl Fixture {
         let f = Fixture(dir);
         // The capture is from before the module existed.
         for (file, value) in [
+            ("untested", ""),
             ("fan_speed", "2600 2900"),
+            ("fan_range", "2000 6200"),
             ("fan_control", "firmware"),
             ("zone_colors", "FF0000 FF0000 FF0000 FF0000"),
             ("cpu_power_limit", "0"),
+            ("cpu_power_range", "30 60"),
             ("gpu_power", "0 1"),
             ("charge_mode", "auto"),
             ("temperatures", "34 39"),
@@ -36,6 +41,20 @@ impl Fixture {
         }
         f.set("/sys/class/leds/omenhub::kbd_backlight/brightness", "100");
         f
+    }
+
+    /// Everything that can be controlled on it.
+    pub fn all() -> Caps {
+        Caps {
+            profile: true,
+            fans: true,
+            lighting: true,
+            cpu_limit: true,
+            gpu_boost: true,
+            charge: true,
+            mux: true,
+            key: false,
+        }
     }
 
     pub fn root(&self) -> Root {

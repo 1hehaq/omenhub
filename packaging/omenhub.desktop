@@ -2,11 +2,11 @@
 Type=Application
 Name=omenhub
 GenericName=Laptop Control Panel
-Comment=Fans, lighting, power and graphics of HP OMEN laptops
+Comment=Fans, lighting, power and graphics of HP OMEN and Victus laptops
 Exec=omenhub
 Icon=omenhub
 Terminal=false
 Categories=System;Monitor;
-Keywords=OMEN;HP;fan;RGB;keyboard;performance;battery;temperature;
+Keywords=OMEN;Victus;HP;fan;RGB;keyboard;performance;battery;temperature;
 StartupNotify=true
 StartupWMClass=omenhub

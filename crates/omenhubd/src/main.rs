@@ -76,9 +76,10 @@ fn main() -> ExitCode {
     let result = Options::parse(std::env::args().skip(1)).and_then(|options| match options {
         None => Ok(()),
         Some(options) if options.release => {
-            let controls = Controls::new(options.root);
-            let limited = Store::new(options.state).load().0.battery.limit.is_some();
-            release(&controls, limited && is_switching_off());
+            let settings = Store::new(options.state).load().0;
+            let mut controls = Controls::new(options.root);
+            controls.allow_untested(settings.untested);
+            release(&controls, settings.battery.limit.is_some() && is_switching_off());
             Ok(())
         }
         Some(options) => run(options),

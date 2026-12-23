@@ -6,7 +6,7 @@ use rune::{Align, El, col, row, text};
 use rune_kit::{Slider, Switch};
 
 use super::overview::{FACE, RING, figure};
-use super::{PROFILES, can, fact, history, menu, metered, numbered, profile_name, worded};
+use super::{PROFILES, can, fact, has, has_profiles, history, menu, metered, numbered, profile_name, worded};
 use crate::app::App;
 use crate::icons;
 use crate::now::{Level, UNKNOWN, Value};
@@ -18,8 +18,12 @@ use crate::ui::{card, card_head, list, section, setting};
 pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>, overlays: &mut Vec<El>) {
     let k = look.k;
     parts.push(now(s, look));
-    parts.push(section(k, "Charging", None, charging(s, look)));
-    parts.push(section(k, "Profile by power source", None, automation(s, look, overlays)));
+    if has(s, |c| c.charge) {
+        parts.push(section(k, "Charging", None, charging(s, look)));
+    }
+    if has_profiles(s) {
+        parts.push(section(k, "Profile by power source", None, automation(s, look, overlays)));
+    }
     parts.push(history(s, look, width, &[ChartId::Battery]));
 }
 

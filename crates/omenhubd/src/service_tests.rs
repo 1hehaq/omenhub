@@ -15,6 +15,9 @@ const FAN_SPEED: &str = "/sys/devices/platform/omenhub/fan_speed";
 const CAPACITY: &str = "/sys/class/power_supply/BAT1/capacity";
 const CHARGER: &str = "/sys/class/power_supply/ACAD/online";
 const PWM_ENABLE: &str = "/sys/class/hwmon/hwmon6/pwm1_enable";
+const UNTESTED: &str = "/sys/devices/platform/omenhub/untested";
+const FAN_RANGE: &str = "/sys/devices/platform/omenhub/fan_range";
+const CPU_RANGE: &str = "/sys/devices/platform/omenhub/cpu_power_range";
 
 /// The service on a captured laptop, with a clock that jumps from one thing to do to the next.
 struct Sim {
@@ -889,4 +892,163 @@ fn a_module_that_is_met_while_it_starts_is_looked_at_again() {
     sim.run(60);
     assert!(sim.service.status().caps.fans);
     assert_eq!(sim.writes()[..2], ["fan_control=software balanced", "fan_control=3000 3000"]);
+}
+
+// ---- other models -------------------------------------------------------------------------------
+
+/// A laptop on which nobody has tried the fans, the power limits or the charge switch.
+fn untried() -> Fixture {
+    let f = Fixture::new();
+    f.set(UNTESTED, "fans cpu_limit gpu_boost charge");
+    f
+}
+
+/// Settings that use everything there is.
+fn busy(s: &mut Settings) {
+    manual(s, Profile::Balanced, 4000);
+    let t = s.tuning_mut(Profile::Balanced);
+    (t.cpu_limit, t.gpu_boost) = (Some(55), GpuBoost::Max);
+    s.battery.limit = Some(80);
+}
+
+#[test]
+fn nothing_untried_is_used_before_it_is_allowed() {
+    let f = untried();
+    // Left behind by HP's own software, for example.
+    f.set(CHARGE, "inhibit");
+    let mut sim = Sim::on(f, &with(busy));
+    sim.f.set(CPU_TEMP, "97000");
+    sim.watched = true;
+    sim.run(600);
+    sim.change(Change::Profile);
+    sim.change(Change::Power);
+    sim.service.woke_up(sim.now, true);
+    sim.service.stop(false);
+    assert_eq!(sim.writes(), Vec::<String>::new());
+    let s = sim.service.status();
+    assert_eq!((s.caps.fans, s.untested.fans, s.fan_state, &s.alert), (false, true, None, &None));
+    assert_eq!(s.fan_rpm, Some([2600, 2900]), "looking is fine");
+    release(&Controls::new(sim.f.root()), false);
+    assert_eq!(sim.writes(), Vec::<String>::new(), "nor after a crash");
+}
+
+#[test]
+fn a_permission_is_used_at_once_and_everything_is_undone_when_it_is_taken_back() {
+    let mut sim = Sim::on(untried(), &with(busy));
+    sim.f.set(CAPACITY, "90");
+    assert_eq!(sim.apply(|s| s.untested = true), Ok(()));
+    let on = ["fan_control=software balanced", "fan_control=4000 4000", "cpu_power_limit=55", "gpu_power=1 1", "charge_mode=inhibit"];
+    assert_eq!(sim.writes(), on);
+    assert!(sim.service.status().caps.fans && sim.service.status().untested.fans);
+    sim.run(20);
+    sim.writes();
+
+    assert_eq!(sim.apply(|s| s.untested = false), Ok(()));
+    let off = ["fan_control=firmware balanced", "cpu_power_limit=0", "gpu_power=0 1", "charge_mode=auto"];
+    assert_eq!(sim.writes(), off);
+    assert_eq!((sim.service.status().caps.fans, sim.service.status().fan_target), (false, None));
+    sim.run(600);
+    assert_eq!(sim.writes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_permission_outlasts_the_service() {
+    let sim = Sim::on(untried(), &with(|s| (busy(s), s.untested = true).0));
+    assert!(sim.writes().contains(&"fan_control=4000 4000".to_owned()));
+}
+
+#[test]
+fn settings_are_brought_to_what_this_laptop_can_do() {
+    let f = Fixture::new();
+    f.set(FAN_RANGE, "2000 5500");
+    f.set(CPU_RANGE, "15 45");
+    let mut sim = Sim::on(f, &with(|s| {
+        busy(s);
+        manual(s, Profile::Balanced, 6000);
+    }));
+    assert_eq!(sim.service.status().fan_range, Some([2000, 5500]));
+    assert_eq!(sim.service.status().cpu_range, Some([15, 45]));
+    let writes = sim.writes();
+    assert!(writes.contains(&"fan_control=5500 5500".to_owned()) && writes.contains(&"cpu_power_limit=45".to_owned()), "{writes:?}");
+    let t = sim.service.settings().tuning(Profile::Balanced);
+    assert_eq!((t.manual, t.cpu_curve.points().last().map(|p| p.rpm)), ([5500, 5500], Some(5500)));
+
+    let before = sim.service.settings().clone();
+    let refused = sim.apply(|s| s.tuning_mut(Profile::Eco).manual = [5600, 3000]);
+    assert_eq!(refused, Err("eco.fan.manual: 5600 rpm is outside 2000–5500 rpm".into()));
+    assert_eq!(sim.service.settings(), &before, "a bad request changes nothing");
+}
+
+#[test]
+fn without_its_module_a_laptop_keeps_the_settings_for_its_own_fans() {
+    let f = Fixture::new();
+    f.set(FAN_RANGE, "2000 7000");
+    let mut sim = Sim::on(f, &with(|s| manual(s, Profile::Balanced, 7000)));
+    sim.f.remove("/sys/devices/platform/omenhub");
+    sim.change(Change::Module);
+    assert_eq!((sim.service.status().fan_range, sim.service.status().module), (None, false));
+    assert_eq!(sim.apply(|s| s.automation.on_ac = Some(Profile::Performance)), Ok(()));
+    assert_eq!(sim.service.settings().tuning(Profile::Balanced).manual, [7000, 7000]);
+}
+
+#[test]
+fn hot_fans_run_as_fast_as_they_can_where_that_is_slower() {
+    let f = Fixture::new();
+    f.set(FAN_RANGE, "2000 4000");
+    let mut sim = Sim::on(f, &with(|s| manual(s, Profile::Balanced, 2000)));
+    sim.f.set(CPU_TEMP, "88000");
+    sim.run(10);
+    assert_eq!(sim.service.status().fan_target, Some([4000, 4000]));
+    assert_eq!(sim.service.status().alert, None);
+}
+
+#[test]
+fn a_laptop_without_profiles_still_has_fans() {
+    let f = Fixture::new();
+    f.remove("/sys/firmware/acpi/platform_profile_choices");
+    f.remove(PROFILE);
+    f.set("/state/settings", &with(busy).to_text());
+    let now = Duration::from_secs(1000);
+    let mut service = Service::new(f.root(), state(&f));
+    service.start(now);
+    assert_eq!(service.status().profile, None);
+    let on = ["fan_control=software balanced", "fan_control=4000 4000", "cpu_power_limit=55", "gpu_power=1 1"];
+    assert_eq!(f.writes()[..4], on);
+    assert!(service.choose_profile(now, Profile::Eco).is_err());
+}
+
+#[test]
+fn profiles_go_by_this_laptops_names() {
+    let f = Fixture::new();
+    f.set("/sys/firmware/acpi/platform_profile_choices", "quiet balanced performance");
+    let mut sim = Sim::on(f, &with(|s| manual(s, Profile::Eco, 2500)));
+    assert_eq!(sim.service.choose_profile(sim.now, Profile::Eco), Ok(()));
+    assert_eq!(sim.writes(), ["platform_profile=quiet", "fan_control=software quiet", "fan_control=2500 2500"]);
+    assert_eq!(sim.service.status().profile, Some(Profile::Eco));
+}
+
+#[test]
+fn resting_fans_are_no_trouble_where_somebody_else_drives_them() {
+    let f = untried();
+    f.set(FAN_SPEED, "0 0");
+    let mut sim = Sim::on(f, &Settings::default());
+    sim.watched = true;
+    sim.f.set(CPU_TEMP, "78000");
+    sim.run(60);
+    assert_eq!(sim.service.status().alert, None);
+}
+
+#[test]
+fn the_processors_power_is_read_while_someone_watches() {
+    const ENERGY: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
+    let mut sim = Sim::new(&Settings::default());
+    sim.f.set(ENERGY, "1000000");
+    sim.run(5);
+    assert_eq!(sim.service.status().cpu_watts, None);
+    sim.watched = true;
+    sim.run(3);
+    assert_eq!(sim.service.status().cpu_watts, Some(0.0));
+    sim.watched = false;
+    sim.run(60);
+    assert_eq!(sim.service.status().cpu_watts, None, "an old number is no number");
 }

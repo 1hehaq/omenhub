@@ -9,13 +9,14 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 |---|---|---|
 | Fans are driven through omenhub's own module, not through the `pwm` files of Linux's `hp-wmi` | `hp-wmi`'s "automatic" sets both speeds to 0, which switched the fans of a sibling board off for minutes, and it repeats the last speed for ever if the program that set it dies. Ours run out after two minutes, in the firmware itself | without our module there is no fan control where `hp-wmi` alone might have done |
 | Automatic is not trusted blindly. After giving the fans back, the service watches whether they turn. A stopped fan or a failed write gets full speed, not Automatic | see above | some noise |
-| In Automatic a fan at 0 rpm only counts as stopped from 70 °C on | the firmware may rest cool fans on purpose | a failed hand-over is noticed at 70 °C instead of at once |
+| In Automatic both fans at 0 rpm only count as stopped from 70 °C on, and one of them from 85 °C on | the firmware may rest cool fans on purpose, and on some models one fan is all it takes for a while | a failed hand-over is noticed at 70 °C instead of at once, a single broken fan at 85 °C |
 | The heat rules hold for Curve and Manual, not for Automatic | 95 °C is normal under full load, and the firmware protects itself | the laptop is as it would be without omenhub |
-| Both chips count for the heat rules. The NVIDIA chip is read for that while it is awake, and never woken | they share their heat pipes | one reading a second while that chip works |
+| Both chips count for the heat rules. The discrete chip is read for that while it is awake, and never woken | they share their heat pipes | one reading a second while that chip works |
 | In Curve mode both fans run at one speed, the one the hotter chip asks for | shared heat pipes | a little more noise |
 | Manual without a temperature reading goes back to the firmware | nobody would be watching the heat | the manual speed is gone while a sensor is missing |
 | A changed manual speed is followed at once; only the curve and the heat rule slow down gently | a hand on a slider wants an answer | – |
-| The top speed is 6200 rpm | it is in this BIOS version's own table | 100 rpm with later versions, which Maximum still reaches |
+| The top speed is the highest in the fan table of the BIOS, 6200 rpm on board 8BCD | it is the only place where a model tells it | some rpm that only Maximum reaches |
+| A laptop without performance profiles uses the settings of Balanced | fans and limits must not depend on a kernel that knows the model | – |
 | When the service has ended, the clean-up does not check whether the fans turn | what this board does after a hand-over has not been measured yet, see step 7 of the [checklist](hardware-checklist.md) | the fans could stay slow for a while |
 | Speeds and the graphics switch are read by the service only, and the window is told | a fan reading waits 25 ms for the embedded controller, and reading the switch stops every core for 2.7 ms | – |
 | There is no extra step before sleep: the module gives the fans back by itself, and the service notices that time has jumped | one moving part less | the fans keep your speed in sleep |
@@ -24,7 +25,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 
 | Decision | Why | If it is wrong |
 |---|---|---|
-| The processor's power is read from the AMD graphics driver | on this chip it is the power of the whole package, and anybody may read it | the number includes the graphics part of the processor |
+| The processor's power is read from the graphics driver of AMD's chips, and elsewhere from the counter that Intel and AMD share | on AMD's chips the first is the power of the whole package, and anybody may read it. The counter is for the administrator only, so the service reads it and tells the window | the number includes the graphics part of the processor |
 | When the service ends, the two graphics switches go back to what the profile wants | `hp-wmi` offers no profiles after a start that finds any other combination | two needless calls |
 | The profile you chose for a power source is set once more if something else changes it within five seconds | some desktops remember a profile for each power source, too, and set theirs about a second after the charger came or went | whoever presses Fn+P in those five seconds has to press it twice |
 | The battery's switch stays on "do not charge" only when the laptop is switched off with a limit set | a stopped service would otherwise leave charging off | after a crash the battery may charge past the limit |
@@ -78,6 +79,18 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | The service listens to the OMEN key, and a helper in your session is told | reading keys needs rights that no window should have; a shortcut would have to be written into the settings of every desktop there is | with two helpers only the one started last is told |
 | The helper is started by the autostart folder | all desktops know it | small window managers without it need one line in their own start file |
 | No page for the network booster and the "optimizer" of OMEN Gaming Hub | they manage Windows programs, not the laptop | two pages less |
+
+## Other models
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| The module loads on every OMEN and Victus, not on a list of known ones | the commands are the same for all of them, and a list would always be behind | a model that means something else by them. That is why nothing is written there before its owner allows it |
+| Whether a control was tried is a matter of the mainboard, and one permission counts for all that was not | ten questions would not make anybody wiser | whoever wants the fans has to allow the charge limit, too, but it does nothing before it is set |
+| 25 boards count as known although nobody ran omenhub on them | Linux's own driver sends them the same commands and has a list of them | a wrong entry there is a wrong entry here |
+| A limit for the processor exists only for board 8BCD | nothing in the firmware tells the range, and Linux has no list of them | one control less on all others |
+| What a laptop does not have is not shown. What is only locked is shown, with the reason | a switch that can never work is noise, one that could is news | – |
+| Settings are brought into the range of the laptop when the service first sees it | the same file may come from another model | a speed above what the fans reach is lowered for good |
+| The keyboard is always drawn as that of an OMEN 16 | only that one could be measured. The zones are the same on all of them | keys lie elsewhere on other models, and the page says so |
 
 ## Building
 

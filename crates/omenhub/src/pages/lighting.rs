@@ -5,11 +5,11 @@ use rune::{Align, Cursor, El, Icon, col, el, icon, row, text};
 
 use rune_kit::{ColorPicker, Hsv, SegmentedControl, Slider, Switch};
 
-use super::{can, columns};
+use super::{can, columns, has};
 use crate::app::App;
 use crate::icons;
 use crate::theme::{CARD_TITLE, Look, NUMBER_MEDIUM};
-use crate::ui::keyboard::color;
+use crate::ui::keyboard::{self, color};
 use crate::ui::{about_text, card, card_head, section};
 
 /// As the keyboard has them from left to right, with everything first.
@@ -80,7 +80,7 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
         }
     });
     let words = match (able, on, colored) {
-        (false, ..) if s.status.module && !s.status.caps.lighting => "The firmware knows no colours for this keyboard.",
+        (false, ..) if !has(s, |c| c.lighting) => "The firmware knows no colours for this keyboard.",
         (false, ..) => "Its light cannot be changed at the moment.",
         (true, false, _) => "It is dark, and stays dark when the laptop starts again.",
         (true, true, true) if zoned => "Press a key to colour its zone.",
@@ -97,7 +97,11 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
             .gap(14.0)
             .child(card_head(k, None, "Light the keyboard", Some(switch)))
             .child(about_text(k, words).mt(-10.0))
-            .child(row().w_full().justify_center().child(board)),
+            .child(row().w_full().justify_center().child(board))
+            .children((s.machine.board != keyboard::DRAWN).then(|| {
+                let words = "Drawn from an OMEN 16. On other models some keys lie elsewhere, but the zones are the same.";
+                text(words).key("drawn").font(k.ty.small).color(k.c.text_faint).wrap()
+            })),
     );
     if !on {
         return;
@@ -258,7 +262,7 @@ fn set(look: &Look, name: &'static str, colors: [Rgb; 4], chosen: bool, able: bo
         .child(text(name).font(CARD_TITLE).color(k.c.text_base))
         .children(chosen.then(|| icon(&rune_theme_opencode::icons::CHECK_SMALL, 16.0).color(k.c.icon_base)));
     if !able {
-        return chip.opacity(0.55);
+        return chip.aria_disabled(true).opacity(0.55);
     }
     chip.cursor(Cursor::Pointer).on_press(move |s: &mut App| {
         s.change_light(|light| light.colors = colors);

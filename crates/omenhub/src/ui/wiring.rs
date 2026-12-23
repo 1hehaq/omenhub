@@ -1,7 +1,7 @@
 //! How pictures get from the graphics chips to the screens, as the laptop is wired now.
 
 use omen_core::Gpu;
-use omen_hw::{Maker, Output};
+use omen_hw::Output;
 use rune::{Color, El, Icon, LineCap, Path, Shape, StrokeStyle, canvas, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
@@ -24,16 +24,16 @@ struct Node {
     ink: Color,
 }
 
-/// Which row each screen is drawn in, and the row of the integrated graphics. The NVIDIA chip
+/// Which row each screen is drawn in, and the row of the integrated graphics. The discrete chip
 /// is in the first row, and its screens above the others, so that no wire crosses a box.
 fn rows(outputs: &[Output]) -> (Vec<usize>, usize) {
-    let direct = outputs.iter().filter(|o| o.gpu == Maker::Nvidia).count();
+    let direct = outputs.iter().filter(|o| o.discrete).count();
     let chip = direct.max(1);
     let mut above = 0;
     // A single screen lies straight behind its chip.
     let mut below = if direct == 0 && outputs.len() == 1 { chip } else { direct };
     let place = outputs.iter().map(|o| {
-        let next = if o.gpu == Maker::Nvidia { &mut above } else { &mut below };
+        let next = if o.discrete { &mut above } else { &mut below };
         *next += 1;
         *next - 1
     });
@@ -50,7 +50,7 @@ pub fn view(s: &App, look: &Look, width: f32) -> El {
     let last = places.iter().copied().max().unwrap_or(0).max(chip);
     let height = last as f32 * STEP + NODE_H;
 
-    let integrated = outputs.iter().any(|o| o.gpu != Maker::Nvidia);
+    let integrated = outputs.iter().any(|o| !o.discrete);
     let rendering = matches!(s.now.gpu, Gpu::Awake(_));
     let state = match s.now.gpu {
         Gpu::Awake(_) => "Awake",
@@ -62,7 +62,7 @@ pub fn view(s: &App, look: &Look, width: f32) -> El {
         Node {
             at: [0.0, 0.0],
             glyph: &icons::GRAPHICS,
-            name: s.machine.gpu.clone().unwrap_or_else(|| "NVIDIA graphics".to_owned()),
+            name: s.machine.gpu.clone().unwrap_or_else(|| "Discrete graphics".to_owned()),
             about: state.to_owned(),
             works: s.now.gpu != Gpu::Absent,
             ink: look.gpu,
@@ -91,7 +91,7 @@ pub fn view(s: &App, look: &Look, width: f32) -> El {
     }
     for (output, place) in outputs.iter().zip(places) {
         let at = [column(2.0), place as f32 * STEP];
-        let by = usize::from(output.gpu != Maker::Nvidia);
+        let by = usize::from(!output.discrete);
         wire(nodes[by].at, at, nodes[by].ink, true);
         nodes.push(Node { at, glyph: &ic::MONITOR, name: name(output).to_owned(), about: about(s, output), works: true, ink: k.c.icon_base });
     }
@@ -150,13 +150,13 @@ mod tests {
 
     #[test]
     fn no_wire_has_to_cross_a_box() {
-        let of = |gpus: &[Maker]| rows(&gpus.iter().map(|&gpu| Output { gpu, ..Output::default() }).collect::<Vec<_>>());
-        let (amd, nvidia) = (Maker::Amd, Maker::Nvidia);
-        assert_eq!(of(&[amd]), (vec![1], 1), "straight behind its chip");
-        assert_eq!(of(&[amd, amd]), (vec![0, 1], 1));
-        assert_eq!(of(&[amd, nvidia]), (vec![1, 0], 1), "the NVIDIA chip's screen comes first");
-        assert_eq!(of(&[amd, nvidia, nvidia]), (vec![2, 0, 1], 2));
-        assert_eq!(of(&[nvidia, nvidia]), (vec![0, 1], 2), "a chip without a screen goes below");
+        let of = |chips: &[bool]| rows(&chips.iter().map(|&discrete| Output { discrete, ..Output::default() }).collect::<Vec<_>>());
+        let (own, extra) = (false, true);
+        assert_eq!(of(&[own]), (vec![1], 1), "straight behind its chip");
+        assert_eq!(of(&[own, own]), (vec![0, 1], 1));
+        assert_eq!(of(&[own, extra]), (vec![1, 0], 1), "the discrete chip's screen comes first");
+        assert_eq!(of(&[own, extra, extra]), (vec![2, 0, 1], 2));
+        assert_eq!(of(&[extra, extra]), (vec![0, 1], 2), "a chip without a screen goes below");
         assert_eq!(of(&[]), (vec![], 1));
     }
 }

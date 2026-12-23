@@ -11,7 +11,7 @@ pub struct Look {
     pub k: &'static Kit,
     /// The processor, wherever it appears.
     pub cpu: Color,
-    /// The NVIDIA GPU, wherever it appears.
+    /// The discrete graphics chip, wherever it appears.
     pub gpu: Color,
     /// A third thing beside those two: memory, or what is written rather than read.
     pub third: Color,

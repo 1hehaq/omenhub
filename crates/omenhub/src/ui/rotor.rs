@@ -11,6 +11,8 @@ const GEARING: f64 = 150.0;
 /// Pictures a second, and fewer on battery or while another window is in use.
 pub const FPS: f32 = 30.0;
 pub const FPS_ASIDE: f32 = 15.0;
+/// Shown any faster, the blades would seem to turn backwards.
+const FASTEST: u16 = 6600;
 
 /// Nine blades, swept backwards like those of a laptop blower. A picture that turns costs a
 /// fraction of a shape that is drawn again at every angle.
@@ -37,7 +39,7 @@ impl Rotor {
 
     /// Seconds for a turn on the screen.
     fn period(&self) -> Option<f64> {
-        (self.0 > 0).then(|| 60.0 * GEARING / f64::from(self.0))
+        (self.0 > 0).then(|| 60.0 * GEARING / f64::from(self.0.min(FASTEST)))
     }
 
     pub fn view(&self, look: &Look, size: f32, on_battery: bool) -> El {
@@ -83,7 +85,7 @@ mod tests {
     #[test]
     fn it_never_seems_to_turn_backwards() {
         let mut r = Rotor::default();
-        r.follow(omen_core::RPM_TOP);
+        r.follow(omen_core::RPM_LIMIT);
         let turns = 1.0 / r.period().expect("it turns");
         // Half the distance to the next of the nine blades looks the same in both directions.
         for fps in [FPS, FPS_ASIDE] {

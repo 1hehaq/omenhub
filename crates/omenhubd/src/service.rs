@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use omen_core::{Automation, Effect, FanMode, Gpu, GpuBoost, Lighting, Mux, Profile, Settings, Status};
-use omen_hw::{Battery, Controls, FanCommand, GpuWatch, Machine, Root, Sampler};
+use omen_hw::{Battery, Controls, FanCommand, GpuWatch, Machine, PackageMeter, Root, Sampler};
 
 use crate::charge;
 use crate::drive::FanDriver;
@@ -73,6 +73,7 @@ enum Part {
 pub struct Service {
     controls: Controls,
     sampler: Sampler,
+    package: PackageMeter,
     gpu: GpuWatch,
     root: Root,
     store: Store,
@@ -107,9 +108,10 @@ pub struct Service {
 
 impl Service {
     pub fn new(root: Root, state: impl Into<PathBuf>) -> Service {
-        let controls = Controls::new(root.clone());
         let store = Store::new(state);
         let (settings, storage_problem) = store.load();
+        let mut controls = Controls::new(root.clone());
+        controls.allow_untested(settings.untested);
         let status = Status {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             board: Machine::read(&root).board,
@@ -117,6 +119,7 @@ impl Service {
         };
         Service {
             sampler: Sampler::new(root.clone()),
+            package: PackageMeter::new(root.clone()),
             gpu: GpuWatch::new(root.clone()),
             engine: FanEngine::default(),
             driver: FanDriver::new(&controls),
@@ -219,6 +222,10 @@ impl Service {
         let note = fs::read_to_string(self.root.path(MODULE_NOTE)).ok().filter(|_| !self.status.module);
         self.status.module_note = note.and_then(|n| n.lines().next().map(str::to_owned));
         self.status.caps = self.controls.caps();
+        self.status.untested = self.controls.untested();
+        self.status.fan_range = self.controls.fan_range();
+        self.status.cpu_range = self.controls.cpu_range();
+        self.settings.fit(&self.status);
         self.status.mux = self.controls.mux_now();
         self.status.mux_next = self.controls.mux_next();
         self.status.charge_held = self.controls.charging_held();
@@ -241,9 +248,11 @@ impl Service {
         let cpu = self.sampler.cpu_temp();
         self.light.feel(cpu);
 
+        self.status.cpu_watts = if watched { self.package.watts(now) } else { None };
+
         // Both chips count for the curves and for the heat rules.
-        let ours = |p| matches!(self.settings.tuning(p).fan_mode, FanMode::Curve | FanMode::Manual);
-        if watched || (self.status.caps.fans && self.status.profile.is_some_and(ours)) {
+        let mode = self.settings.tuning(self.status.active_profile()).fan_mode;
+        if watched || (self.status.caps.fans && matches!(mode, FanMode::Curve | FanMode::Manual)) {
             self.status.gpu = self.gpu.poll(Instant::now());
         } else {
             self.gpu.rest();
@@ -268,7 +277,9 @@ impl Service {
             Gpu::Awake(g) => g.temp.map(f32::from),
             _ => None,
         };
-        self.engine.see(now, &Reading { cpu, gpu, rpm: self.status.fan_rpm });
+        // Fans that somebody else drives may rest as they like.
+        let rpm = self.status.fan_rpm.filter(|_| self.status.caps.fans);
+        self.engine.see(now, &Reading { cpu, gpu, rpm });
     }
 
     fn power(&self) -> (Option<Battery>, Option<bool>) {
@@ -289,8 +300,9 @@ impl Service {
     }
 
     fn drive_fans(&mut self, now: Duration) {
-        let Some(profile) = self.status.profile.filter(|_| self.status.caps.fans) else { return };
-        let decision = self.engine.decide(now, self.settings.tuning(profile));
+        let Some([_, top]) = self.status.fan_range.filter(|_| self.status.caps.fans) else { return };
+        let profile = self.status.active_profile();
+        let decision = self.engine.decide(now, self.settings.tuning(profile), top);
         if let Some(result) = self.driver.carry_out(&self.controls, now, profile, decision.order) {
             self.engine.carried_out(result.is_ok());
             self.note(Part::Fans, result);
@@ -305,7 +317,7 @@ impl Service {
 
     /// Sends the power limits of the current profile if they changed or were lost.
     fn apply_limits(&mut self) {
-        let Some(profile) = self.status.profile else { return };
+        let profile = self.status.active_profile();
         let lost = std::mem::take(&mut self.limits_lost);
         let tuning = self.settings.tuning(profile);
         let (limit, boost) = (tuning.cpu_limit, tuning.gpu_boost);
@@ -321,7 +333,7 @@ impl Service {
     }
 
     fn hold_charge(&mut self, now: Duration) {
-        let Some(held) = self.status.charge_held else { return };
+        let Some(held) = self.status.charge_held.filter(|_| self.status.caps.charge) else { return };
         let limit = self.settings.battery.limit;
         // Without a limit and with the switch at rest there is nothing to look at.
         if (limit.is_none() && !held) || self.charge_again.is_some_and(|at| now < at) {
@@ -456,12 +468,13 @@ impl Service {
         self.tick(now, watched);
     }
 
-    /// Replaces the settings and makes the machine follow. The error is what the firmware
-    /// refuses now; the settings are kept all the same.
+    /// Replaces the settings and makes the machine follow. Settings that are not for this laptop
+    /// change nothing. Any other error is what the firmware refuses now, and they are kept.
     pub fn apply(&mut self, now: Duration, settings: Settings) -> Result<(), String> {
+        settings.check(&self.status)?;
         if settings != self.settings {
             let lit = self.lighting();
-            self.settings = settings;
+            let before = std::mem::replace(&mut self.settings, settings);
             self.save_at = Some(now + SAVE_AFTER);
             self.charge_again = None;
             if let Some(light) = lit
@@ -469,9 +482,21 @@ impl Service {
             {
                 self.leave_keyboard(&light);
             }
+            if before.untested != self.settings.untested {
+                self.allow_untested(self.settings.untested);
+            }
         }
         self.act(now);
         self.problems.values().next().map_or(Ok(()), |e| Err(e.clone()))
+    }
+
+    /// Opens or locks what nobody has tried on this model. Nothing of it stays behind a lock.
+    fn allow_untested(&mut self, allow: bool) {
+        if !allow {
+            release(&self.controls, false);
+        }
+        self.controls.allow_untested(allow);
+        self.meet_module();
     }
 
     fn follow_charger(&mut self, now: Duration, profile: Profile) {

@@ -1,11 +1,13 @@
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use omen_core::{Gpu, GpuSample};
 
+use crate::chips;
 use crate::gpu_helper::Helper;
-use crate::sys::{Root, text};
+use crate::sampler::celsius;
+use crate::sys::{Root, number, scaled, text};
 
 /// How many samples in a row an awake GPU may sit idle before it is given the chance to sleep.
 const IDLE_SAMPLES: u8 = 5;
@@ -29,13 +31,45 @@ pub(crate) enum Answer {
     Gone,
 }
 
-type Open = fn(&str) -> Option<Box<dyn Reader>>;
+type Open = fn(&Path) -> Option<Box<dyn Reader>>;
 
-/// Watches the NVIDIA GPU without being the reason it is awake.
+fn open(device: &Path) -> Option<Box<dyn Reader>> {
+    match chips::sensors(device) {
+        Some(sensors) => Some(Box::new(FromKernel { device: device.to_owned(), sensors })),
+        // NVIDIA's own driver answers only through its library.
+        None => Helper::start(&device.file_name()?.to_string_lossy()).map(|h| Box::new(h) as Box<dyn Reader>),
+    }
+}
+
+/// A GPU whose driver passes everything on to the kernel, as `amdgpu` does and `nouveau` in part.
+#[derive(Debug)]
+struct FromKernel {
+    device: PathBuf,
+    sensors: PathBuf,
+}
+
+impl Reader for FromKernel {
+    fn latest(&mut self) -> Answer {
+        let sensor = |file: &str, unit| scaled(&self.sensors.join(file), unit);
+        let megabytes = |file: &str| number::<u64>(&self.device.join(file)).map(|bytes| (bytes >> 20) as u32);
+        let sample = GpuSample {
+            temp: celsius(&self.sensors.join("temp1_input")).map(|t| t.round() as u8),
+            load: number(&self.device.join("gpu_busy_percent")),
+            watts: sensor("power1_average", 1e6).or_else(|| sensor("power1_input", 1e6)),
+            watt_limit: sensor("power1_cap", 1e6),
+            clock_mhz: sensor("freq1_input", 1e6).map(|mhz| mhz as u16),
+            memory_used_mb: megabytes("mem_info_vram_used"),
+            memory_total_mb: megabytes("mem_info_vram_total"),
+        };
+        if sample == GpuSample::default() { Answer::Gone } else { Answer::New(sample) }
+    }
+}
+
+/// Watches the GPU next to the processor without being the reason it is awake.
 ///
-/// Asking it anything through NVML powers it on and keeps it on, at 10 W or so. So it is only
-/// asked while the kernel says something else already woke it, and when it then does nothing for
-/// a few seconds the reader is ended to see whether it falls asleep.
+/// Asking it anything powers it on and keeps it on, at 10 W or so. So it is only asked while the
+/// kernel says something else already woke it, and when it then does nothing for a few seconds the
+/// reader is ended to see whether it falls asleep.
 #[derive(Debug)]
 pub struct GpuWatch {
     root: Root,
@@ -51,11 +85,11 @@ pub struct GpuWatch {
 
 impl GpuWatch {
     pub fn new(root: Root) -> GpuWatch {
-        GpuWatch::with(root, |address| Helper::start(address).map(|h| Box::new(h) as Box<dyn Reader>))
+        GpuWatch::with(root, open)
     }
 
     fn with(root: Root, open: Open) -> GpuWatch {
-        let device = root.display_device("0x10de");
+        let device = chips::discrete(&root);
         GpuWatch { root, device, open, reader: None, last: GpuSample::default(), heard: None, idle: 0, leave_until: None }
     }
 
@@ -63,7 +97,7 @@ impl GpuWatch {
         // The graphics switch can take the GPU off the bus, and a boot can bring it back late.
         if self.device.as_ref().is_none_or(|d| !d.exists()) {
             self.rest();
-            self.device = self.root.display_device("0x10de");
+            self.device = chips::discrete(&self.root);
         }
         let Some(device) = &self.device else { return Gpu::Absent };
 
@@ -78,8 +112,7 @@ impl GpuWatch {
         self.leave_until = None;
 
         if self.reader.is_none() {
-            let address = device.file_name().unwrap_or_default().to_string_lossy();
-            self.reader = (self.open)(&address);
+            self.reader = (self.open)(device);
             self.last = GpuSample::default();
             self.heard = Some(now);
         }
@@ -147,8 +180,8 @@ mod tests {
         }
     }
 
-    fn fake(address: &str) -> Option<Box<dyn Reader>> {
-        assert_eq!(address, "0000:01:00.0");
+    fn fake(device: &Path) -> Option<Box<dyn Reader>> {
+        assert!(device.ends_with("0000:01:00.0"));
         OPENED.set(OPENED.get() + 1);
         OPEN_NOW.set(OPEN_NOW.get() + 1);
         Some(Box::new(Fake))
@@ -251,6 +284,43 @@ mod tests {
         assert_eq!(watch.poll(at(5)), Gpu::Awake(GpuSample::default()));
         assert!(watch.reader.is_none());
         assert_eq!(watch.poll(at(6)), Gpu::Idle);
+    }
+
+    #[test]
+    fn a_radeon_is_read_through_the_kernel_and_left_alone_when_idle() {
+        let f = Fixture::new();
+        f.remove("/sys/bus/pci/devices/0000:01:00.0");
+        let mut watch = GpuWatch::new(f.root());
+        assert_eq!(watch.poll(Instant::now()), Gpu::Absent, "the one inside the processor does not count");
+
+        let set = |file: &str, value: &str| f.set(&format!("/sys/bus/pci/devices/0000:03:00.0/{file}"), value);
+        set("vendor", "0x1002");
+        set("class", "0x038000");
+        set("power/runtime_status", "suspended");
+        set("gpu_busy_percent", "80");
+        set("mem_info_vram_used", "2147483648");
+        set("mem_info_vram_total", "8573157376");
+        set("hwmon/hwmon7/name", "amdgpu");
+        set("hwmon/hwmon7/temp1_input", "71600");
+        set("hwmon/hwmon7/power1_average", "82000000");
+        set("hwmon/hwmon7/power1_cap", "100000000");
+        set("hwmon/hwmon7/freq1_input", "2150000000");
+        let start = Instant::now();
+        assert_eq!(watch.poll(start), Gpu::Asleep, "it is not woken to be asked");
+        set("power/runtime_status", "active");
+        let busy = GpuSample {
+            temp: Some(72),
+            load: Some(80),
+            watts: Some(82.0),
+            watt_limit: Some(100.0),
+            clock_mhz: Some(2150),
+            memory_used_mb: Some(2048),
+            memory_total_mb: Some(8176),
+        };
+        assert_eq!(watch.poll(start), Gpu::Awake(busy));
+        set("gpu_busy_percent", "0");
+        let after = run(&mut watch, start, u64::from(IDLE_SAMPLES));
+        assert_eq!(watch.poll(after), Gpu::Idle);
     }
 
     #[test]

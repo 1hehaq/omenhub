@@ -3,9 +3,10 @@
 
 use std::time::Duration;
 
-use omen_core::{FanMode, FanState, HEAT_FLOOR, RPM_TOP, Tuning};
+use omen_core::{FanMode, FanState, HEAT_FLOOR, Tuning};
 
-/// From here on the fans never run slower than [`HOT_RPM`], whatever the curve or the user says.
+/// From here on the fans never run slower than [`HOT_RPM`], or as fast as they can if that is not
+/// as much, whatever the curve or the user says.
 const HOT: f32 = HEAT_FLOOR.0 as f32;
 const HOT_RPM: u16 = HEAT_FLOOR.1;
 
@@ -160,15 +161,18 @@ impl FanEngine {
         }
         // Speeds are never asked for below the floor, so a fan that stands still under them is
         // broken. Under the firmware it may only be resting, unless it is warm.
-        let resting = self.mode == Some(FanMode::Auto) && self.cpu.is_some_and(|t| t < WARM);
-        let stopped = reading.rpm.is_some_and(|rpm| rpm.contains(&0)) && !resting;
+        let stopped = reading.rpm.is_some_and(|rpm| {
+            // One of them may be all it takes for longer than none.
+            let resting = if rpm == [0, 0] { WARM } else { HOT };
+            rpm.contains(&0) && !(self.mode == Some(FanMode::Auto) && self.cpu.is_some_and(|t| t < resting))
+        });
         if self.stopped.lasted(stopped, now, STALLED_FOR) {
             self.stalled = true;
         }
     }
 
-    /// What the fans should do about the last look, with these settings.
-    pub fn decide(&mut self, now: Duration, tuning: &Tuning) -> Decision {
+    /// What the fans should do about the last look, with these settings. They reach `top` rpm.
+    pub fn decide(&mut self, now: Duration, tuning: &Tuning, top: u16) -> Decision {
         if self.mode.replace(tuning.fan_mode) != Some(tuning.fan_mode) {
             // Choosing a mode is also how one says "try again".
             self.slew = Default::default();
@@ -216,7 +220,7 @@ impl FanEngine {
                 _ => Decision { order: Order::Firmware, state: FanState::Fallback },
             };
         };
-        let floor = if self.hottest().is_some_and(|t| t >= HOT) { HOT_RPM } else { 0 };
+        let floor = if self.hottest().is_some_and(|t| t >= HOT) { HOT_RPM.min(top) } else { 0 };
         let target = wanted.map(|rpm| rpm.max(floor));
         let state = if target == wanted { state } else { FanState::HeatFloor };
         let mut speeds = [0; 2];
@@ -260,13 +264,13 @@ impl FanEngine {
     }
 }
 
-const _: () = assert!(HOT_RPM <= RPM_TOP);
-
 #[cfg(test)]
 mod tests {
     use omen_core::Profile;
 
     use super::*;
+
+    const TOP: u16 = 6200;
 
     struct Sim {
         engine: FanEngine,
@@ -277,7 +281,7 @@ mod tests {
 
     impl Sim {
         fn new(mode: FanMode) -> Sim {
-            let mut tuning = Tuning::builtin(Profile::Balanced);
+            let mut tuning = Tuning::builtin(Profile::Balanced, TOP);
             tuning.fan_mode = mode;
             tuning.cpu_curve = "40:2000 60:3000 80:5000 90:6200".parse().expect("curve");
             tuning.gpu_curve = "40:2000 60:3500 80:6000".parse().expect("curve");
@@ -289,7 +293,7 @@ mod tests {
         fn step(&mut self) -> Decision {
             self.now += Duration::from_secs(1);
             self.engine.see(self.now, &self.reading);
-            self.engine.decide(self.now, &self.tuning)
+            self.engine.decide(self.now, &self.tuning, TOP)
         }
 
         /// Runs for some seconds and returns the last decision.
@@ -325,6 +329,9 @@ mod tests {
         sim.reading.cpu = Some(60.0);
         assert_eq!(sim.run(60).order, Order::Firmware, "it cooled down without them");
         sim.reading.cpu = Some(75.0);
+        sim.reading.rpm = Some([2600, 0]);
+        assert_eq!(sim.run(600).order, Order::Firmware, "one of them is all it takes");
+        sim.reading.rpm = Some([0, 0]);
         assert_eq!(sim.run(13).order, Order::Max);
     }
 
@@ -351,7 +358,7 @@ mod tests {
         sim.step();
         for rpm in [2500, 2600, 2700, 2800] {
             sim.tuning.manual = [rpm; 2];
-            assert_eq!(speeds(sim.engine.decide(sim.now, &sim.tuning)), [rpm; 2]);
+            assert_eq!(speeds(sim.engine.decide(sim.now, &sim.tuning, TOP)), [rpm; 2]);
         }
     }
 
@@ -520,8 +527,8 @@ mod tests {
             let mut sim = Sim::new(mode);
             sim.run(3);
             sim.reading.rpm = Some([2500, 0]);
-            sim.reading.cpu = Some(72.0);
-            sim.run(10);
+            sim.reading.cpu = Some(86.0);
+            sim.run(12);
             assert_eq!(sim.run(2).order, Order::Max, "in {mode}");
             assert!(sim.engine.alert().is_some_and(|a| a.contains("stopped")));
             // It turns again, but only because of the full speed. That is no reason to go back.
@@ -596,7 +603,7 @@ mod tests {
                 sim.reading.cpu = (i % 37 != 0).then_some(t);
                 sim.reading.gpu = (i % 5 != 0).then_some(t - 10.0);
                 if let Order::Speeds(s) = sim.step().order {
-                    assert!(s.iter().all(|r| (omen_core::RPM_FLOOR..=RPM_TOP).contains(r)), "{s:?} at {t} °C");
+                    assert!(s.iter().all(|r| (omen_core::RPM_FLOOR..=TOP).contains(r)), "{s:?} at {t} °C");
                 }
             }
         }

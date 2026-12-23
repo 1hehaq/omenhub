@@ -1,6 +1,6 @@
 //! The latest reading as the pages show it: words for people and levels for meters.
 
-use omen_core::{Gpu, GpuSample};
+use omen_core::{FAN_RANGE, Gpu, GpuSample};
 use omen_hw::{Battery, Charge, Sample};
 use rune::{El, Live, LiveText, TextStyle, text};
 
@@ -20,6 +20,8 @@ pub const GPU_HEAT: (f32, f32) = (75.0, 84.0);
 pub struct Now {
     pub sample: Sample,
     pub fan_rpm: Option<[u16; 2]>,
+    /// How fast the fans can turn.
+    pub fan_top: Option<u16>,
     pub gpu: Gpu,
     pub chassis: Option<[u16; 2]>,
 }
@@ -221,7 +223,8 @@ impl Level {
     fn of(self, now: &Now) -> Option<f32> {
         let s = &now.sample;
         let g = now.gpu_sample();
-        let fan = |i: usize| now.fan_rpm.map(|f| f32::from(f[i]) / f32::from(omen_core::RPM_TOP));
+        let top = f32::from(now.fan_top.unwrap_or(FAN_RANGE[1]));
+        let fan = |i: usize| now.fan_rpm.map(|f| f32::from(f[i]) / top);
         match self {
             Level::CpuTemp => s.cpu_temp.map(|t| t / 100.0),
             Level::CpuLoad => s.cpu_load,
@@ -330,6 +333,12 @@ mod tests {
         let mut now = Now::default();
         now.sample.net = Some(Rates { input: 1e6, output: 12.0 });
         assert_eq!((show(Value::NetDown, &now), show(Value::NetUp, &now)), ("1.0 MB/s".into(), "12 B/s".into()));
+    }
+
+    #[test]
+    fn fans_fill_their_meters_at_their_own_top_speed() {
+        let now = Now { fan_rpm: Some([5500, 2750]), fan_top: Some(5500), ..Now::default() };
+        assert_eq!([Level::CpuFan, Level::GpuFan, Level::Fans].map(|l| l.of(&now)), [Some(1.0), Some(0.5), Some(0.75)]);
     }
 
     #[test]

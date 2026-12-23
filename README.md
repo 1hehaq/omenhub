@@ -2,7 +2,7 @@
   <img src="crates/omenhub/assets/omen.svg" width="96" alt="">
 </p>
 <h1 align="center">omenhub</h1>
-<p align="center">The control panel for HP OMEN 16 laptops that Linux never had.</p>
+<p align="center">The control panel for HP OMEN and Victus laptops that Linux never had.</p>
 
 <p align="center">
   <picture>
@@ -25,10 +25,10 @@ shows what it measured.*
 |---|---|---|
 | Eco, Balanced, Performance | ✓ | ✓, in step with Fn+P and your desktop's own power menu |
 | Fans | Auto, Max, Manual | Automatic, Curve, Manual, Maximum, for each mode |
-| Processor power limit | ✓ | 30 to 60 W, for each mode |
+| Processor power limit | ✓ | for each mode, where HP's own range is known |
 | Graphics power boost | ✓ | ✓, for each mode |
 | Keyboard zones and effects | ✓ | Still, Breathing, Cycle, Wave, Heat |
-| Graphics switch | ✓ | Hybrid or NVIDIA only, after a restart |
+| Graphics switch | ✓ | Hybrid or Discrete only, after a restart |
 | Readings | ✓ | the same and more, with a history of up to an hour |
 | Battery charge limit | – | 50 to 95 % |
 | Refresh rate | – | for each monitor, on [most desktops](#on-your-desktop) |
@@ -43,16 +43,24 @@ which are not about the laptop, and undervolting, which can crash it.
 
 ## Will it work on my laptop?
 
-It is made for the **OMEN 16-xd0xxx** with the mainboard **8BCD**, on one with a Ryzen 7 7840HS and a
-GeForce RTX 4050. This prints yours:
+If it is an OMEN or a Victus, yes. How much of it works depends on the mainboard. This prints yours:
 
 ```bash
 cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name
 ```
 
-On any other board the kernel module refuses to load, because the same commands mean other things
-there. The window still shows all readings, and the modes and the graphics switch where Linux itself
-offers them.
+| Mainboard | Modes, readings, keyboard | Fans, graphics power | Charge limit | Processor limit |
+|---|---|---|---|---|
+| **8BCD**, the OMEN 16-xd0xxx it was built on | ✓ | ✓ | ✓ | 30 to 60 W |
+| 25 others that Linux's own driver controls the same way: 8902 8A3D 8A44 8A4D 8B2F 8BA9 8BAA 8BAB 8BB3 8BBE 8BC2 8BCA 8BD4 8BD5 8C76 8C77 8C78 8C99 8C9C 8D26 8D41 8D87 8D88 8DD6 8E35 | ✓ | ✓ | when you allow it | – |
+| any other OMEN or Victus | ✓ | when you allow it | when you allow it | – |
+
+*When you allow it* means that nobody has tried it on that model yet. The commands are the same on all
+of them, but until you say so under *Settings → Use untried controls*, the firmware keeps what is not
+known to work. If you try it, please tell how it went, so that the next one does not have to.
+
+Keyboards with one light for each key are driven over USB, not by the firmware, and are not supported.
+On a laptop from another maker omenhub only shows readings.
 
 You need systemd, a Vulkan driver for the chip that drives your screen, and Wayland or X11. The kernel
 module is built on your laptop, for which `gcc`, `make` and the headers of your kernel must be
@@ -98,8 +106,9 @@ battery back to the firmware first.
 - **A crash is harmless.** The firmware forgets a speed after two minutes, and the service has to
   repeat it. If omenhub dies, the fans go back to the firmware, first by a clean-up that systemd runs,
   and without that by themselves.
-- **Only known commands.** The module checks every value again and has no way to say anything else. It
-  never touches the embedded controller, processor registers or voltages.
+- **Only known commands.** The module checks every value again and has no way to say anything else. What
+  nobody has tried on a model stays locked until you allow it. It never touches the embedded controller,
+  processor registers or voltages.
 - **A way out.** If the laptop goes down soon after loading the module, the next start leaves it out.
   `omenhub=off` on the kernel command line leaves out everything.
 
@@ -156,8 +165,8 @@ Measured on a 16-xd0xxx, in per cent of one of the sixteen processor threads:
 | Window hidden | 0 % | |
 | Service, fans automatic and light still | under 0.1 % | 3.4 MB |
 
-The first picture is there 30 ms after the start. The NVIDIA chip stays asleep all the time: omenhub
-never wakes it, neither to read it nor to draw.
+The first picture is there 30 ms after the start. The discrete graphics chip stays asleep all the
+time: omenhub never wakes it, neither to read it nor to draw.
 
 ## Working on it
 

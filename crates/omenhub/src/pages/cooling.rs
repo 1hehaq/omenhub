@@ -1,11 +1,11 @@
 //! The fans: what they do, and who decides it.
 
-use omen_core::{FanMode, FanState, HEAT_FLOOR, Profile, RPM_FLOOR, RPM_TOP};
+use omen_core::{FanMode, FanState, HEAT_FLOOR, Profile};
 use rune::{Align, El, Icon, col, icon, row, rule, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Slider};
 use rune_theme_opencode::icons as ic;
 
-use super::{can, columns, history, numbered, profile_name};
+use super::{can, columns, has, has_profiles, history, numbered, profile_name};
 use crate::app::App;
 use crate::icons;
 use crate::now::{Level, Value};
@@ -40,14 +40,21 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
     });
     let modes = columns("fan-modes", if width < 700.0 { 2 } else { 4 }, modes.into());
     let modes = modes.role("radiogroup").label("Fan control").focus_group();
-    parts.push(section(k, &format!("Fan control in {}", profile_name(profile)), None, modes));
-
-    match tuning.fan_mode {
-        FanMode::Curve => parts.push(curves(s, look, profile)),
-        FanMode::Manual => parts.push(speeds(s, look, profile)),
-        FanMode::Auto | FanMode::Max => {}
+    if has(s, |c| c.fans) {
+        let title = if has_profiles(s) { format!("Fan control in {}", profile_name(profile)) } else { "Fan control".to_owned() };
+        parts.push(section(k, &title, None, modes));
+        match tuning.fan_mode {
+            FanMode::Curve => parts.push(curves(s, look, profile)),
+            FanMode::Manual => parts.push(speeds(s, look, profile)),
+            FanMode::Auto | FanMode::Max => {}
+        }
     }
     parts.push(history(s, look, width, &[ChartId::Fans, ChartId::Temperature]));
+}
+
+/// What the fans do at least in the heat, in rpm.
+fn floor(s: &App) -> u16 {
+    HEAT_FLOOR.1.min(s.fan_range()[1])
 }
 
 /// What the fans are doing, and why.
@@ -110,7 +117,7 @@ fn why(s: &App, look: &Look) -> (&'static Icon, rune::Color, &'static str, Strin
         Some(FanState::Max) => (&icons::FAN, calm, "Full speed", "As you asked.".into()),
         Some(FanState::HeatFloor) => {
             let from = s.prefs.degrees.show(HEAT_FLOOR.0.into());
-            let why = format!("At {from} and above the fans never run slower than {} rpm.", HEAT_FLOOR.1);
+            let why = format!("At {from} and above the fans never run slower than {} rpm.", floor(s));
             (&icons::THERMOMETER, k.c.warning.fg, "Faster than asked", why)
         }
         Some(FanState::Guard) => {
@@ -156,9 +163,10 @@ fn curves(s: &App, look: &'static Look, profile: Profile) -> El {
 fn speeds(s: &App, look: &Look, profile: Profile) -> El {
     let k = look.k;
     let manual = s.settings.tuning(profile).manual;
+    let [least, most] = s.fan_range();
     let slider = |i: usize, name: &'static str| {
         let slider = Slider::new(format!("speed-{i}"), manual[i].into())
-            .range(f32::from(RPM_FLOOR)..=f32::from(RPM_TOP))
+            .range(f32::from(least)..=f32::from(most))
             .step(100.0)
             .keyboard_step(100.0)
             .label(name)
@@ -184,7 +192,7 @@ fn speeds(s: &App, look: &Look, profile: Profile) -> El {
             .child(text(format!("{} rpm", manual[i])).font(NUMBER_MEDIUM).color(k.c.text_base).w(68.0).align(Align::End))
     };
     let from = s.prefs.degrees.show(HEAT_FLOOR.0.into());
-    let about = format!("From {from} on the fans run at {} rpm or more, whatever is set here.", HEAT_FLOOR.1);
+    let about = format!("From {from} on the fans run at {} rpm or more, whatever is set here.", floor(s));
     card(k)
         .key("speeds")
         .w_full()

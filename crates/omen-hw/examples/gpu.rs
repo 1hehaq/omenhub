@@ -1,5 +1,5 @@
-//! Prints the NVIDIA GPU once a second for a while. Run it with the GPU asleep and it must stay
-//! asleep; wake the GPU with `nvidia-smi` meanwhile and it must fall asleep again.
+//! Prints the discrete GPU once a second for a while. Run it with the GPU asleep and it must stay
+//! asleep; wake the GPU meanwhile, with `nvidia-smi` for example, and it must fall asleep again.
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};

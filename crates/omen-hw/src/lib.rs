@@ -4,16 +4,19 @@
 //! and procfs instead of the real ones.
 
 mod battery;
+mod chips;
 mod controls;
 mod cpu;
 mod gpu;
 mod gpu_helper;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
+mod igpu;
 mod key;
 mod machine;
 mod nvml;
 mod outputs;
+mod package;
 mod rates;
 mod sampler;
 mod sys;
@@ -23,9 +26,11 @@ pub use controls::{Controls, FanCommand};
 pub use cpu::Core;
 pub use gpu::GpuWatch;
 pub use gpu_helper::serve_gpu_helper;
+pub use igpu::Igpu;
 pub use key::{is_pressed, omen_key};
 pub use machine::Machine;
 pub use outputs::{Maker, Output, outputs};
+pub use package::PackageMeter;
 pub use rates::Rates;
-pub use sampler::{Igpu, Memory, Sample, Sampler, Temperatures};
+pub use sampler::{Memory, Sample, Sampler, Temperatures};
 pub use sys::Root;

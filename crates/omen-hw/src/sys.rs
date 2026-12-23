@@ -57,14 +57,6 @@ impl Root {
         found.retain(|dir| text(&dir.join("name")).as_deref() == Some(name));
         found
     }
-
-    /// The PCI device of the first display controller made by `vendor`.
-    pub fn display_device(&self, vendor: &str) -> Option<PathBuf> {
-        self.list("/sys/bus/pci/devices").into_iter().find(|dev| {
-            text(&dev.join("vendor")).as_deref() == Some(vendor)
-                && text(&dev.join("class")).is_some_and(|class| class.starts_with("0x03"))
-        })
-    }
 }
 
 /// A small text file without its final newline, or `None` if it is missing or refuses to be read.

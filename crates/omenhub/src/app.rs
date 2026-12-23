@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use omen_core::wire::{self, Report, Request};
-use omen_core::{Effect, Gpu, Lighting, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
+use omen_core::{CPU_RANGE, Effect, FAN_RANGE, Gpu, Lighting, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
 use omen_hw::{Charge, Machine, Root, outputs};
 use rune::{AppSpec, Cx, El, KeyEvent, PrewarmEffects, Tx, Waker, col, row};
 use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
@@ -101,6 +101,15 @@ pub enum Service {
     Absent(Absence),
 }
 
+/// What the user is asked before it is done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Another wiring from the next start on.
+    Mux(Mux),
+    /// Using what nobody has tried on this model.
+    Untested,
+}
+
 /// What decides how the pages are built, apart from what the user does. Everything else that
 /// changes with a reading goes through live handles.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -157,8 +166,8 @@ pub struct App {
     pub has_key: bool,
     /// Whether the service starts with the laptop.
     pub at_boot: Option<bool>,
-    /// The wiring the user is being asked about.
-    pub asking: Option<Mux>,
+    /// The question that is open.
+    pub asking: Option<Ask>,
     /// Whether the menus of this page are open, by their keys. See `pages::menu`.
     pub menus: BTreeMap<String, SelectState>,
     /// Something started by a button is still running.
@@ -411,6 +420,7 @@ impl App {
                     self.service = Service::Here;
                 }
                 self.now.fan_rpm = status.fan_rpm;
+                self.now.fan_top = status.fan_range.map(|r| r[1]);
                 self.now.gpu = status.gpu;
                 self.now.chassis = status.chassis;
                 self.status = status;
@@ -438,6 +448,9 @@ impl App {
             self.status.profile = reading.profile;
         }
         self.now.sample = reading.sample;
+        // Some processors tell only the administrator what they draw.
+        let watts = &mut self.now.sample.package_watts;
+        *watts = watts.or(self.status.cpu_watts);
         let at = reading.at.map_or(0.0, |at| at.saturating_duration_since(self.epoch).as_secs_f64());
         let row = self.now.row(at);
         self.history.borrow_mut().push(row);
@@ -469,7 +482,7 @@ impl App {
         };
         Outline {
             service: self.service,
-            status: Status { gpu, fan_rpm: None, fan_target: None, chassis: None, ..self.status.clone() },
+            status: Status { gpu, fan_rpm: None, fan_target: None, chassis: None, cpu_watts: None, ..self.status.clone() },
             heats: [self.now.cpu_heat(), self.now.gpu_heat()],
             battery: self.now.sample.battery.map(|b| b.charge),
             on_ac: self.now.sample.on_ac,
@@ -556,7 +569,17 @@ impl App {
 
     /// The profile whose settings the pages show and change: the one that is running.
     pub fn profile(&self) -> Profile {
-        self.status.profile.unwrap_or(Profile::Balanced)
+        self.status.active_profile()
+    }
+
+    /// The speeds the fans can be set to, in rpm. It is a guess until the service has told.
+    pub fn fan_range(&self) -> [u16; 2] {
+        self.status.fan_range.unwrap_or(FAN_RANGE)
+    }
+
+    /// The limits the processor can be given, in watts. It is a guess until the service has told.
+    pub fn cpu_range(&self) -> [u8; 2] {
+        self.status.cpu_range.unwrap_or(CPU_RANGE)
     }
 }
 
@@ -767,6 +790,19 @@ mod tests {
         assert_eq!(s.service, Service::Here);
         s.change(|settings| settings.battery.limit = Some(80));
         assert_eq!(s.settings.lighting, lit(GREEN).lighting);
+    }
+
+    #[test]
+    fn the_service_reads_the_power_that_the_window_may_not() {
+        let mut s = served(Settings::default());
+        let outline = s.outline();
+        s.hear(News::Report(Report::Status(Status { cpu_watts: Some(31.5), ..s.status.clone() })));
+        assert_eq!(s.outline(), outline, "a number that changes every second does not build the page again");
+        s.read(Reading::default());
+        assert_eq!(s.now.sample.package_watts, Some(31.5));
+        let sample = omen_hw::Sample { package_watts: Some(12.0), ..Default::default() };
+        s.read(Reading { sample, ..Reading::default() });
+        assert_eq!(s.now.sample.package_watts, Some(12.0), "what it reads itself is newer");
     }
 
     #[test]

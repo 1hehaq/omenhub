@@ -18,7 +18,7 @@ pub mod sample {
     use omen_hw::{Battery, Charge, Core, Igpu, Machine, Maker, Memory, Output, Rates, Sample, Temperatures};
 
     use super::{App, Scene};
-    use crate::app::{Page, Service};
+    use crate::app::{Ask, Page, Service};
     use crate::link::Absence;
     use crate::now::Now;
     use crate::screens::{Displays, Mode, Monitor, Screens, Way};
@@ -37,8 +37,16 @@ pub mod sample {
             s.status.caps = Caps { profile: true, mux: true, ..Caps::default() };
         }),
         ("performance", |s| on(s, Page::Performance)),
+        ("performance-plain", |s| {
+            on(s, Page::Performance);
+            plain(s);
+        }),
         ("cooling", |s| on(s, Page::Cooling)),
         ("cooling-manual", by_hand),
+        ("cooling-untried", |s| {
+            on(s, Page::Cooling);
+            untried(s);
+        }),
         ("lighting", |s| on(s, Page::Lighting)),
         ("lighting-wave", moving),
         ("lighting-off", |s| {
@@ -59,13 +67,13 @@ pub mod sample {
         ("graphics", |s| on(s, Page::Graphics)),
         ("graphics-asking", |s| {
             on(s, Page::Graphics);
-            s.asking = Some(Mux::Discrete);
+            s.asking = Some(Ask::Mux(Mux::Discrete));
         }),
         ("graphics-discrete", |s| {
             on(s, Page::Graphics);
             (s.status.mux, s.status.mux_next) = (Some(Mux::Discrete), Some(Mux::Hybrid));
             let outputs = s.displays.iter_mut().flat_map(|d| &mut d.outputs);
-            outputs.filter(|o| o.is_internal()).for_each(|o| o.gpu = Maker::Nvidia);
+            outputs.filter(|o| o.is_internal()).for_each(|o| (o.gpu, o.discrete) = (Maker::Nvidia, true));
         }),
         ("display", |s| on(s, Page::Display)),
         ("display-elsewhere", |s| {
@@ -73,8 +81,52 @@ pub mod sample {
             s.displays.iter_mut().for_each(|d| d.screens = None);
         }),
         ("battery", |s| on(s, Page::Battery)),
+        ("battery-plain", |s| {
+            on(s, Page::Battery);
+            plain(s);
+        }),
         ("settings", |s| on(s, Page::Settings)),
+        ("settings-untried", |s| {
+            on(s, Page::Settings);
+            untried(s);
+        }),
+        ("settings-asking", |s| {
+            on(s, Page::Settings);
+            untried(s);
+            s.asking = Some(Ask::Untested);
+        }),
+        ("settings-allowed", |s| {
+            on(s, Page::Settings);
+            untried(s);
+            s.status.caps = Caps { fans: true, gpu_boost: true, charge: true, ..s.status.caps };
+            s.settings.untested = true;
+        }),
     ];
+
+    /// On a laptop that nobody has tried omenhub on.
+    fn untried(s: &mut App) {
+        s.machine = Machine {
+            product: "Victus by HP Gaming Laptop 15-fb1xxx".into(),
+            board: "8C30".into(),
+            cpu: "Ryzen 5 7535HS".into(),
+            igpu: Some("Radeon 660M".into()),
+            gpu: Some("GeForce RTX 2050".into()),
+            ..machine()
+        };
+        s.status.caps = Caps { fans: false, cpu_limit: false, gpu_boost: false, charge: false, ..s.status.caps };
+        s.status.untested = Caps { fans: true, gpu_boost: true, charge: true, ..Caps::default() };
+        (s.status.fan_range, s.status.cpu_range) = (Some([2000, 5500]), None);
+        s.status.fan_state = Some(FanState::Firmware);
+        s.settings = Settings::default();
+        s.settings.fit(&s.status);
+    }
+
+    /// On a laptop with the light and the fans, and without profiles and limits.
+    fn plain(s: &mut App) {
+        s.status.caps = Caps { lighting: true, fans: true, key: true, ..Caps::default() };
+        (s.status.profile, s.status.cpu_range) = (None, None);
+        s.settings = Settings::default();
+    }
 
     fn on(s: &mut App, page: Page) {
         playing(s);
@@ -117,6 +169,8 @@ pub mod sample {
             charge_held: Some(false),
             zones: Some(4),
             lit: Some(true),
+            fan_range: Some([2000, 6200]),
+            cpu_range: Some([30, 60]),
             ..Status::default()
         };
         s.settings = Settings::default();
@@ -130,7 +184,7 @@ pub mod sample {
         s.has_key = true;
         s.at_boot = Some(true);
         let output = |name: &str, model: &str| {
-            Output { name: name.into(), gpu: Maker::Amd, model: Some(model.into()), size: Some((1920, 1080)) }
+            Output { name: name.into(), gpu: Maker::Amd, discrete: false, model: Some(model.into()), size: Some((1920, 1080)) }
         };
         let outputs = vec![output("eDP-1", "LP161WF1-SPF1"), output("DP-1", "MSI MP2412")];
         let mode = |rate| Mode { width: 1920, height: 1080, rate };
@@ -209,12 +263,13 @@ pub mod sample {
         run(s, |t| {
             let (sample, gpu_temp) = (sample(t, 1.0), 60.0 + 13.0 * wave(t * 0.5, 2.2));
             // As the service would run them, in the firmware's hundreds.
-            let tuning = Tuning::builtin(Profile::Performance);
+            let tuning = Tuning::builtin(Profile::Performance, 6200);
             let rpm = tuning.cpu_curve.rpm(sample.cpu_temp.unwrap_or(0.0)).max(tuning.gpu_curve.rpm(gpu_temp));
             let fan = rpm.div_ceil(100) * 100;
             Now {
                 sample,
                 fan_rpm: Some([fan, fan + 100]),
+                fan_top: Some(6200),
                 gpu: Gpu::Awake(GpuSample {
                     temp: Some(gpu_temp as u8),
                     load: Some((72.0 + 27.0 * wave(t, 2.0)) as u8),
@@ -244,6 +299,6 @@ pub mod sample {
 
     pub fn idle(s: &mut App) {
         service(s, Profile::Balanced, FanState::Firmware);
-        run(s, |t| Now { sample: sample(t, 0.06), fan_rpm: Some([0, 0]), gpu: Gpu::Asleep, chassis: Some([33, 36]) });
+        run(s, |t| Now { sample: sample(t, 0.06), fan_rpm: Some([0, 0]), fan_top: Some(6200), gpu: Gpu::Asleep, chassis: Some([33, 36]) });
     }
 }

@@ -19,7 +19,8 @@ use crate::theme::{Look, NUMBER_MEDIUM, TICK};
 const HEIGHT: f32 = 264.0;
 const GUTTER: f32 = 44.0;
 const TEMPS: (f32, f32) = (30.0, 100.0);
-const SPEEDS: (f32, f32) = (1500.0, 6500.0);
+/// The lower end of the axis, in rpm.
+const SLOWEST: u16 = 1500;
 /// How far around a point a press still takes it.
 const REACH: f32 = 28.0;
 
@@ -53,10 +54,21 @@ impl Editor {
         self.rev.bump();
     }
 
-    /// Where a point is, as shares of the plot.
-    fn place(p: Point) -> [f32; 2] {
-        [share(p.temp.into(), TEMPS), 1.0 - share(p.rpm.into(), SPEEDS)]
-    }
+}
+
+/// The axis for fans that reach `top` rpm: up to the next 500 above it.
+fn speeds(top: u16) -> (f32, f32) {
+    (SLOWEST.into(), f32::from((top / 500 + 1) * 500))
+}
+
+/// The speeds that have a line and a number.
+fn marks((_, end): (f32, f32)) -> impl Iterator<Item = u16> {
+    (2000..end as u16).step_by(1000)
+}
+
+/// Where a point is, as shares of the plot.
+fn place(p: Point, speeds: (f32, f32)) -> [f32; 2] {
+    [share(p.temp.into(), TEMPS), 1.0 - share(p.rpm.into(), speeds)]
 }
 
 fn share(v: f32, (lo, hi): (f32, f32)) -> f32 {
@@ -99,10 +111,12 @@ fn drag(s: &mut App, i: usize, phase: Phase, [dx, dy]: [f32; 2]) {
     let Some(&from) = before.points().get(i) else { return };
     let [w, h] = s.editor.size.get();
     let temp = f32::from(from.temp) + dx / w * (TEMPS.1 - TEMPS.0);
-    let rpm = f32::from(from.rpm) - dy / h * (SPEEDS.1 - SPEEDS.0);
+    let [_, top] = s.fan_range();
+    let (low, high) = speeds(top);
+    let rpm = f32::from(from.rpm) - dy / h * (high - low);
     // From where the drag began, so that a point pushed against a neighbour comes back with the
     // hand.
-    let moved = before.with_point(i, temp, rpm);
+    let moved = before.with_point(i, temp, rpm, top);
     if phase == Phase::Up {
         s.editor.before = None;
         put(s, moved, true);
@@ -132,7 +146,7 @@ fn key(s: &mut App, i: usize, event: &KeyEvent) -> bool {
         }
         _ => return false,
     };
-    let moved = current(s).with_point(i, f32::from(p.temp) + temp, f32::from(p.rpm) + rpm);
+    let moved = current(s).with_point(i, f32::from(p.temp) + temp, f32::from(p.rpm) + rpm, s.fan_range()[1]);
     put(s, moved, true);
     true
 }
@@ -155,14 +169,14 @@ fn insert(s: &mut App, x: f32) {
 
 /// Puts the curve back that the profile came with.
 pub fn reset(s: &mut App) {
-    let builtin = Tuning::builtin(s.profile());
+    let builtin = Tuning::builtin(s.profile(), s.fan_range()[1]);
     s.editor.held = None;
     put(s, curve(&builtin, s.editor.fan).clone(), true);
 }
 
 /// Whether the curve is still the one that the profile came with.
 pub fn is_builtin(s: &App, profile: Profile) -> bool {
-    current(s) == curve(&Tuning::builtin(profile), s.editor.fan)
+    current(s) == curve(&Tuning::builtin(profile, s.fan_range()[1]), s.editor.fan)
 }
 
 pub fn ink(look: &Look, fan: usize) -> Color {
@@ -175,10 +189,12 @@ pub fn view(s: &App, look: &'static Look) -> El {
     let tuning = s.settings.tuning(s.profile());
     let active = curve(tuning, editor.fan);
     let degrees = s.prefs.degrees;
+    let [_, top] = s.fan_range();
+    let speeds = speeds(top);
 
     let mut gutter = el().key("axis").w(GUTTER).h(HEIGHT);
-    for rpm in (2000..=6000).step_by(1000) {
-        let y = HEIGHT * (1.0 - share(rpm as f32, SPEEDS));
+    for rpm in marks(speeds) {
+        let y = HEIGHT * (1.0 - share(rpm.into(), speeds));
         let label = text(rpm.to_string()).font(TICK).color(k.c.text_faint);
         gutter = gutter.child(row().key(format!("y{rpm}")).pin(Some(0.0), Some(y - 6.0), Some(10.0), None).justify_end().child(label));
     }
@@ -194,7 +210,7 @@ pub fn view(s: &App, look: &'static Look) -> El {
         let (active, other, fan) = (active.clone(), curve(tuning, 1 - editor.fan).clone(), editor.fan);
         move |wh: [f32; 2], scale: f32, shape: Shape| {
             size.set(wh);
-            paint(look, &active, &other, fan, &history.borrow(), wh, scale, shape)
+            paint(look, &active, &other, fan, top, &history.borrow(), wh, scale, shape)
         }
     };
     let surface = canvas_with_live(&editor.rev, paint).key("lines").w_full().h(HEIGHT);
@@ -204,7 +220,7 @@ pub fn view(s: &App, look: &'static Look) -> El {
         .items_end()
         .a11y_hidden()
         .child(text("Hot").font(TICK).color(look.omen))
-        .child(text(format!("at least {} rpm", HEAT_FLOOR.1)).font(TICK).color(k.c.text_muted));
+        .child(text(format!("at least {} rpm", HEAT_FLOOR.1.min(top))).font(TICK).color(k.c.text_muted));
     let mut plot = el()
         .key("plot")
         .grow(1.0)
@@ -222,10 +238,11 @@ pub fn view(s: &App, look: &'static Look) -> El {
         .child(floor);
     let color = ink(look, editor.fan);
     for (i, &p) in active.points().iter().enumerate() {
-        plot = plot.child(handle(look, i, p, color, editor.held == Some(i), degrees));
+        let handle = handle(look, i, p, place(p, speeds), color, editor.held == Some(i), degrees);
+        plot = plot.child(handle.aria_disabled(!can(s, s.status.caps.fans)));
     }
     if let Some(&p) = editor.held.and_then(|i| active.points().get(i)) {
-        plot = plot.child(tag(look, p, format!("{}   {} rpm", degrees.show(p.temp.into()), p.rpm)));
+        plot = plot.child(tag(look, place(p, speeds), format!("{}   {} rpm", degrees.show(p.temp.into()), p.rpm)));
     }
     col()
         .key("curve")
@@ -235,8 +252,7 @@ pub fn view(s: &App, look: &'static Look) -> El {
         .child(row().key("across").w_full().pl(GUTTER).child(temps))
 }
 
-fn handle(look: &Look, i: usize, p: Point, color: Color, held: bool, degrees: crate::now::Degrees) -> El {
-    let [x, y] = Editor::place(p);
+fn handle(look: &Look, i: usize, p: Point, [x, y]: [f32; 2], color: Color, held: bool, degrees: crate::now::Degrees) -> El {
     let size = if held { 16.0 } else { 12.0 };
     let knob = el().size(size, size).radius(size / 2.0).fill(look.k.c.layer_01).border(2.5, color);
     row()
@@ -265,9 +281,8 @@ fn handle(look: &Look, i: usize, p: Point, color: Color, held: bool, degrees: cr
 }
 
 /// The numbers of the point in hand, above it or, near the top, below it.
-fn tag(look: &Look, p: Point, words: String) -> El {
+fn tag(look: &Look, [x, y]: [f32; 2], words: String) -> El {
     let k = look.k;
-    let [x, y] = Editor::place(p);
     let pill = row()
         .h(24.0)
         .px(8.0)
@@ -287,19 +302,20 @@ fn tag(look: &Look, p: Point, words: String) -> El {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint(look: &Look, active: &Curve, other: &Curve, fan: usize, history: &History, [w, h]: [f32; 2], scale: f32, mut shape: Shape) -> Shape {
+fn paint(look: &Look, active: &Curve, other: &Curve, fan: usize, top: u16, history: &History, [w, h]: [f32; 2], scale: f32, mut shape: Shape) -> Shape {
     let c = &look.k.c;
+    let speeds = speeds(top);
     let hair = 1.0 / scale.max(0.5);
     let x = |t: f32| share(t, TEMPS) * w;
-    let y = |rpm: f32| (1.0 - share(rpm, SPEEDS)) * h;
+    let y = |rpm: f32| (1.0 - share(rpm, speeds)) * h;
 
     for t in (30..=100).step_by(10) {
         shape = shape.rect([x(t as f32) - hair / 2.0, 0.0, hair, h], c.border_muted);
     }
-    for rpm in (2000..=6000).step_by(1000) {
-        shape = shape.rect([0.0, y(rpm as f32) - hair / 2.0, w, hair], c.border_base);
+    for rpm in marks(speeds) {
+        shape = shape.rect([0.0, y(rpm.into()) - hair / 2.0, w, hair], c.border_base);
     }
-    let (hot, at_least) = (x(HEAT_FLOOR.0.into()), y(HEAT_FLOOR.1.into()));
+    let (hot, at_least) = (x(HEAT_FLOOR.0.into()), y(HEAT_FLOOR.1.min(top).into()));
     shape = shape.rect([hot, at_least, w - hot, h - at_least], look.omen.alpha(0.08));
     shape = shape.rect([hot, at_least - 0.75, w - hot, 1.5], look.omen.alpha(0.6));
 
@@ -376,6 +392,22 @@ mod tests {
         drag(&mut s, 0, Phase::Down, [0.0, 0.0]);
         drag(&mut s, 0, Phase::Up, [0.0, 9000.0]);
         assert_eq!(current(&s).points()[0].rpm, RPM_FLOOR);
+    }
+
+    #[test]
+    fn slower_fans_have_a_shorter_axis_and_no_point_above_it() {
+        assert_eq!([4400, 5500, 6200, 6500].map(|top| speeds(top).1), [4500.0, 6000.0, 6500.0, 7000.0]);
+        assert_eq!(marks(speeds(5500)).collect::<Vec<_>>(), [2000, 3000, 4000, 5000]);
+        let mut s = app();
+        s.status.fan_range = Some([2000, 5500]);
+        s.settings.fit(&s.status);
+        assert!(is_builtin(&s, s.profile()), "the built-in curves are made for the fans");
+        let last = current(&s).points().len() - 1;
+        drag(&mut s, last, Phase::Down, [0.0, 0.0]);
+        drag(&mut s, last, Phase::Up, [0.0, -9000.0]);
+        assert_eq!(current(&s).points()[last].rpm, 5500);
+        key(&mut s, last, &KeyEvent { key: Key::Up, mods: Default::default() });
+        assert_eq!(current(&s).points()[last].rpm, 5500);
     }
 
     #[test]

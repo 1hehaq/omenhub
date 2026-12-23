@@ -138,6 +138,6 @@ is "Secure Boot is recognised" notes "Secure Boot"
 is "a refusal is not a crash" not test -e "$top/state/loading"
 stand_in insmod 'echo "insmod: ERROR: could not insert module x: No such device" >&2; exit 1'
 restart
-is "so is another mainboard" notes "mainboard"
+is "so is another maker's laptop" notes "not an HP OMEN or Victus"
 
 exit $failed

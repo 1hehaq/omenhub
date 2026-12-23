@@ -5,7 +5,7 @@ use omen_core::{Effect, FanMode, FanState, Gpu, GpuBoost, GpuSample, Mux, Profil
 use omen_hw::{Charge, Machine, Memory, Rates};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
-use crate::app::{self, App, Page};
+use crate::app::{self, App, Ask, Page};
 use crate::link::{Absence, News};
 use crate::now::{Degrees, Now};
 use crate::prefs::{Appearance, Prefs};
@@ -130,7 +130,7 @@ const DOES: &[Does] = &[
     ("lighting-untouched", "Light the keyboard", |s| s.settings.lighting.control && !s.settings.lighting.on),
     ("lighting-untouched", "Breathing", |s| s.settings.lighting.colors[0] == Rgb::WHITE),
     ("lighting-one-zone", "Cycle", |s| s.settings.lighting.effect == Effect::Cycle),
-    ("graphics", "NVIDIA only", |s| s.asking == Some(Mux::Discrete)),
+    ("graphics", "Discrete only", |s| s.asking == Some(Ask::Mux(Mux::Discrete))),
     ("graphics-asking", "Cancel", |s| s.asking.is_none()),
     ("graphics-asking", "Close", |s| s.asking.is_none()),
     ("graphics-asking", "Switch at the next start", |s| s.asking.is_none()),
@@ -141,6 +141,12 @@ const DOES: &[Does] = &[
     ("settings", "°F", |s| s.prefs.degrees == Degrees::Fahrenheit),
     ("settings", "OMEN key opens omenhub", |s| !s.has_key),
     ("settings", "Start with the laptop", |s| s.busy),
+    ("cooling-untried", "Open Settings", |s| s.page == Page::Settings),
+    ("battery-plain", "10 min", |s| s.prefs.range == Range::TenMinutes),
+    ("settings-untried", "Use untried controls", |s| s.asking == Some(Ask::Untested) && !s.settings.untested),
+    ("settings-asking", "Use them", |s| s.asking.is_none() && s.settings.untested),
+    ("settings-asking", "Cancel", |s| s.asking.is_none() && !s.settings.untested),
+    ("settings-allowed", "Use untried controls", |s| s.asking.is_none() && !s.settings.untested),
 ];
 
 /// The page's own controls, or the window's too on the first page: they are the same on all.
@@ -186,6 +192,11 @@ in_scenes! { every_control_does_something:
     display "display",
     battery "battery",
     settings "settings",
+    cooling_on_an_untried_laptop "cooling-untried",
+    battery_on_a_plain_laptop "battery-plain",
+    settings_on_an_untried_laptop "settings-untried",
+    the_question_about_untried_controls "settings-asking",
+    settings_with_untried_controls "settings-allowed",
 }
 
 /// What cannot be set may not look as if it had been: nothing at all without the service, and on a
@@ -206,8 +217,11 @@ fn nothing_pretends(scene_name: &str) {
         let own: Vec<_> = controls(&rt).into_iter().filter(|c| c.path.contains("/main-pane/")).collect();
         assert_eq!(own.iter().any(|c| name(c) == "Start service"), case == "no service", "the way out");
         for control in own {
+            let (all, at) = (kept(&rt.state), format!("{case}, {scene_name}: {} {:?}", control.role, name(&control)));
             work(&mut rt, &control, |_| false);
-            assert_eq!(laptop(&rt.state), before, "{case}, {scene_name}: {} {:?}", control.role, name(&control));
+            assert_eq!(laptop(&rt.state), before, "{at}");
+            let idle = kept(&rt.state) == all && !control.item_selected;
+            assert!(control.disabled || !idle, "{at} does nothing and does not say so");
             rt.state.busy = false;
             settle(&mut rt);
         }
@@ -247,7 +261,7 @@ fn at_its_widest(s: &mut App) {
         memory_used_mb: Some(6088),
         memory_total_mb: Some(6141),
     });
-    s.now = Now { sample, gpu, fan_rpm: Some([8800, 8800]), chassis: Some([104, 104]) };
+    s.now = Now { sample, gpu, fan_rpm: Some([8800, 8800]), fan_top: Some(6200), chassis: Some([104, 104]) };
     s.status.fan_target = Some([6200, 5800]);
     s.status.fan_state = Some(FanState::Curve);
     s.prefs.degrees = Degrees::Fahrenheit;
@@ -257,6 +271,26 @@ fn at_its_widest(s: &mut App) {
         s.history.borrow_mut().push(row);
     }
     s.refresh();
+}
+
+/// A laptop shows what it has, and nothing in the place of what it has not.
+#[test]
+fn pages_show_no_control_that_the_laptop_does_not_have() {
+    let shown = |scene_name: &str| {
+        let rt = window(scene(scene_name), TALL);
+        controls(&rt).iter().map(|c| name(c).to_owned()).collect::<Vec<_>>()
+    };
+    for (scene_name, control) in [
+        ("performance", "Eco"),
+        ("performance", "Set the processor's limit"),
+        ("performance", "Maximum"),
+        ("battery", "Stop charging early"),
+        ("battery", "Profile on battery"),
+    ] {
+        let has = |scene: &str| shown(scene).iter().any(|c| c == control);
+        assert!(has(scene_name), "{control} on this laptop");
+        assert!(!has(&format!("{scene_name}-plain")), "{control} on a plain one");
+    }
 }
 
 /// Nothing to read anywhere.
@@ -327,6 +361,12 @@ in_scenes! { everything_fits:
     display "display",
     battery "battery",
     settings "settings",
+    performance_on_a_plain_laptop "performance-plain",
+    cooling_on_an_untried_laptop "cooling-untried",
+    battery_on_a_plain_laptop "battery-plain",
+    settings_on_an_untried_laptop "settings-untried",
+    the_question_about_untried_controls "settings-asking",
+    settings_with_untried_controls "settings-allowed",
 }
 
 #[test]

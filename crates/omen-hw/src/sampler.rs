@@ -3,22 +3,19 @@ use std::time::{Duration, Instant};
 
 use crate::battery::{self, Battery};
 use crate::cpu::{Core, CpuMeter};
+use crate::igpu::{Igpu, IgpuMeter};
 use crate::rates::{RateMeter, Rates, disk_totals, net_totals};
-use crate::sys::{Root, number, scaled, text};
+use crate::sys::{Root, scaled, text};
 
 /// How often the slow sensors are read. The SSD answers with an admin command that takes 27 ms
 /// and ends its power saving, and the others sit on slow buses.
 const SLOW: Duration = Duration::from_secs(15);
 
-/// The integrated GPU. Its driver reports the power of the whole processor package, so that is in
-/// [`Sample::package_watts`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Igpu {
-    /// 0 to 1.
-    pub load: Option<f32>,
-    pub mhz: Option<u16>,
-    pub temp: Option<f32>,
-}
+/// The drivers that know a processor's temperature. The first sensor of each is the whole chip.
+const PROCESSORS: [&str; 3] = ["k10temp", "zenpower", "coretemp"];
+const DISKS: [&str; 2] = ["nvme", "drivetemp"];
+/// Newer memory modules, and older ones.
+const MODULES: [&str; 2] = ["spd5118", "jc42"];
 
 /// In bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,17 +56,16 @@ pub struct Sample {
     pub temperatures: Temperatures,
 }
 
-/// Reads the sensors that need no privileges and no firmware call. Fan speeds and the NVIDIA GPU
-/// cost more and are not here; those come from the service.
+/// Reads the sensors that need no privileges and no firmware call. Fan speeds and the GPU next to
+/// the processor cost more and are not here; those come from the service.
 #[derive(Debug)]
 pub struct Sampler {
     root: Root,
     cpu: CpuMeter,
     disk: RateMeter,
     net: RateMeter,
-    k10temp: Option<PathBuf>,
-    amdgpu: Option<PathBuf>,
-    card: Option<PathBuf>,
+    igpu: IgpuMeter,
+    processor: Option<PathBuf>,
     last: Option<Instant>,
     slow: Temperatures,
     slow_at: Option<Instant>,
@@ -78,13 +74,12 @@ pub struct Sampler {
 impl Sampler {
     pub fn new(root: Root) -> Sampler {
         Sampler {
+            igpu: IgpuMeter::new(root.clone()),
             root,
             cpu: CpuMeter::default(),
             disk: RateMeter::default(),
             net: RateMeter::default(),
-            k10temp: None,
-            amdgpu: None,
-            card: None,
+            processor: None,
             last: None,
             slow: Temperatures::default(),
             slow_at: None,
@@ -93,14 +88,15 @@ impl Sampler {
 
     /// The processor's temperature alone, for the fan engine.
     pub fn cpu_temp(&mut self) -> Option<f32> {
-        found(&mut self.k10temp, || self.root.hwmon("k10temp"), |dir| celsius(&dir.join("temp1_input")))
+        let find = || PROCESSORS.iter().find_map(|name| self.root.hwmon(name));
+        found(&mut self.processor, find, |dir| celsius(&dir.join("temp1_input")))
     }
 
     pub fn sample(&mut self, now: Instant) -> Sample {
         let elapsed = self.last.replace(now).map(|last| now.saturating_duration_since(last));
         let (cpu_load, cores) = self.cpu.sample(&self.root).map_or((None, Vec::new()), |(all, c)| (Some(all), c));
         let (battery, on_ac) = battery::power(&self.root);
-        let (igpu, package_watts) = self.igpu();
+        let (igpu, package_watts) = self.igpu.sample(now);
         if self.slow_at.is_none_or(|at| now.saturating_duration_since(at) >= SLOW) {
             self.slow = temperatures(&self.root);
             self.slow_at = Some(now);
@@ -119,27 +115,6 @@ impl Sampler {
             temperatures: self.slow.clone(),
         }
     }
-
-    fn igpu(&mut self) -> (Option<Igpu>, Option<f32>) {
-        let find_card = || {
-            let cards = self.root.list("/sys/class/drm");
-            cards.into_iter().map(|c| c.join("device")).find(|d| d.join("gpu_busy_percent").exists())
-        };
-        let load = found(&mut self.card, find_card, |dir| number::<f32>(&dir.join("gpu_busy_percent")));
-        let read = found(
-            &mut self.amdgpu,
-            || self.root.hwmon("amdgpu"),
-            |dir| {
-                let temp = celsius(&dir.join("temp1_input"));
-                let mhz = scaled(&dir.join("freq1_input"), 1e6).map(|m| m as u16);
-                let watts = ["power1_average", "power1_input"].iter().find_map(|f| scaled(&dir.join(f), 1e6));
-                (temp.is_some() || mhz.is_some()).then_some((temp, mhz, watts))
-            },
-        );
-        let (temp, mhz, watts) = read.unwrap_or_default();
-        let igpu = Igpu { load: load.map(|l| (l / 100.0).clamp(0.0, 1.0)), mhz, temp };
-        ((igpu != Igpu::default()).then_some(igpu), watts)
-    }
 }
 
 /// Reads through a remembered path, and looks for it again when that fails: a reloaded driver
@@ -157,19 +132,18 @@ fn found<T>(
 }
 
 /// A temperature in thousandths of a degree. Sensors that are not wired up report absolute zero.
-fn celsius(path: &std::path::Path) -> Option<f32> {
+pub(crate) fn celsius(path: &std::path::Path) -> Option<f32> {
     scaled(path, 1000.0).filter(|t| (-40.0..=150.0).contains(t))
 }
 
 fn temperatures(root: &Root) -> Temperatures {
-    let first = |name: &str| root.hwmon(name).and_then(|dir| celsius(&dir.join("temp1_input")));
-    let wifi = root.list("/sys/class/hwmon").into_iter().find(|dir| {
-        text(&dir.join("name")).is_some_and(|n| n.contains("_phy") || n.starts_with("iwlwifi"))
-    });
+    let temp = |dir: PathBuf| celsius(&dir.join("temp1_input"));
+    let is_wifi = |name: String| name.contains("_phy") || ["iwlwifi", "ath1"].iter().any(|driver| name.starts_with(driver));
+    let wifi = root.list("/sys/class/hwmon").into_iter().find(|dir| text(&dir.join("name")).is_some_and(is_wifi));
     Temperatures {
-        ssd: first("nvme"),
-        wifi: wifi.and_then(|dir| celsius(&dir.join("temp1_input"))),
-        memory: root.hwmons("spd5118").iter().filter_map(|dir| celsius(&dir.join("temp1_input"))).collect(),
+        ssd: DISKS.iter().find_map(|name| temp(root.hwmon(name)?)),
+        wifi: wifi.and_then(temp),
+        memory: MODULES.iter().flat_map(|name| root.hwmons(name)).filter_map(temp).collect(),
     }
 }
 
@@ -221,6 +195,18 @@ mod tests {
         f.remove("/sys/class/drm");
         let s = Sampler::new(f.root()).sample(Instant::now());
         assert_eq!(s, Sample::default());
+    }
+
+    #[test]
+    fn a_laptop_with_an_intel_processor_is_read_the_same_way() {
+        let f = Fixture::new();
+        f.set("/sys/class/hwmon/hwmon5/name", "coretemp");
+        f.set("/sys/class/hwmon/hwmon5/temp1_label", "Package id 0");
+        f.set("/sys/class/hwmon/hwmon5/temp1_input", "61000");
+        f.set("/sys/class/hwmon/hwmon9/name", "iwlwifi_1");
+        let s = Sampler::new(f.root()).sample(Instant::now());
+        assert_eq!(s.cpu_temp, Some(61.0));
+        assert!(s.temperatures.wifi.is_some());
     }
 
     #[test]
