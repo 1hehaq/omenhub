@@ -36,7 +36,8 @@ X11, `libxkbcommon`, `fontconfig` and the Vulkan driver. The service and `omenct
 ## Who does what
 
 **The window needs no rights and is not needed.** It shows what `/proc` and `/sys` say, with or
-without the service. What you change goes to the service, which keeps it and carries it out whether
+without the service, and on the Network page what the kernel answers to the questions that `ip`, `iw`
+and `ss` ask it, too. What you change goes to the service, which keeps it and carries it out whether
 the window is open or not.
 
 **The service is the only one that writes.** It listens on `/run/omenhub/omenhub.sock`, which the
@@ -63,6 +64,26 @@ helpers of one user only the newest is told, so that one press does one thing.
 `platform_profile`. Fn+P, `power-profiles-daemon`, your desktop and omenhub all change the same
 thing, and omenhub follows whoever did it. What you set for fans, processor and graphics is kept for
 each profile.
+
+**The service has five rights of the administrator.** systemd takes the others from it, and the tests
+run it with these and no more: to give its socket to a group, to start and stop the helper as nobody,
+and to tell a Wi-Fi adapter whether it may sleep, for which Linux wants the right to change the network.
+It opens no connection and listens to none but its own socket.
+
+## Network
+
+The page shows what is there and does not make anything faster. What the numbers mean:
+
+| | |
+|---|---|
+| Signal | full from -50 dBm, where more does not help any more, and nothing at -100 dBm |
+| Speed | what the adapter moves, which is counted by the kernel |
+| Carries, receives, sends up to | what both ends of the cable or the radio have agreed on. Over Wi-Fi a transfer usually gets about half of it |
+| Delay | how long the router takes to answer an echo request. The line behind the router is not in it |
+| Programs | what the kernel counts for each TCP connection, added up for the program that holds it. It keeps no such account for UDP, so that is the rest |
+
+Your own programs can be named without any rights. Those of others are "System services" and "Other
+programs". The page asks every two seconds, and only while it is open.
 
 ## Fans
 
@@ -122,7 +143,7 @@ start. If it cannot be loaded, everything else works, and the window says why it
 | Rules, settings, messages, sensors | against copied files and a simulated clock | `cargo test --workspace` |
 | The window, worked by hand | `hands.rs` presses every control of every page and checks that all words fit, at every width | `cargo test -p omenhub` |
 | How the window looks | pictures of every page in both themes | `cargo run -p omenhub --features pictures -- --snap page.png --scene cooling` |
-| The module and the service together | in a virtual machine with this kernel and a copy of the firmware's behaviour, including its faults | `make -C kernel test` |
+| The module and the service together | in a virtual machine with this kernel, a copy of the firmware's behaviour, including its faults, and a Wi-Fi adapter made of nothing. The service has the rights there that its unit names | `make -C kernel test` |
 | The module's loader | with the system's commands replaced | `packaging/test-load-module` |
 | Your desktop's screens | asks the desktop you are on, changes nothing | `cargo test -p omenhub this_ -- --ignored --nocapture` |
 | The laptop | by hand, in rising order of risk | [hardware-checklist.md](hardware-checklist.md) |

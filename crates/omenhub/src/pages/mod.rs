@@ -5,6 +5,7 @@ mod cooling;
 mod display;
 mod graphics;
 mod lighting;
+pub mod network;
 mod overview;
 mod performance;
 mod settings;
@@ -12,7 +13,7 @@ mod settings;
 use omen_core::wire::Request;
 use omen_core::{Caps, FanState, Profile, Status};
 use rune::{El, Icon, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Dialog, SegmentedControl, Select};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, Dialog, Kit, SegmentedControl, Select};
 
 pub use lighting::zone_color;
 
@@ -36,6 +37,7 @@ pub fn view(s: &App, look: &'static Look, panel: f32, overlays: &mut Vec<El>) ->
         Page::Graphics => graphics::view(s, look, width, &mut parts, overlays),
         Page::Display => display::view(s, look, width, &mut parts, overlays),
         Page::Battery => battery::view(s, look, width, &mut parts, overlays),
+        Page::Network => network::view(s, look, width, &mut parts),
         Page::Settings => settings::view(s, look, &mut parts, overlays),
     }
     ui::page(s.page.title(), parts)
@@ -198,7 +200,7 @@ struct Question<'a> {
 }
 
 impl Question<'_> {
-    fn build(self, k: &rune_kit::Kit, overlays: &mut Vec<El>, act: impl Fn(&mut App) + 'static) {
+    fn build(self, k: &Kit, overlays: &mut Vec<El>, act: impl Fn(&mut App) + 'static) {
         let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).on_press(|s: &mut App| s.asking = None).build(k);
         let yes = Button::new(self.yes)
             .variant(ButtonVariant::Contrast)
@@ -223,6 +225,13 @@ impl Question<'_> {
 fn menu(s: &App, key: &str, options: &[&str]) -> Select {
     let (open, own) = (s.menus.get(key).copied().unwrap_or_default(), key.to_owned());
     Select::new(key, options).open_state(&open, move |s: &mut App| s.menus.entry(own.clone()).or_default())
+}
+
+/// A small button that copies something and says for a moment that it has.
+fn copy_button(s: &App, key: &str, button: CopyButton) -> CopyButton {
+    let (state, own) = (s.copies.get(key).cloned().unwrap_or_default(), key.to_owned());
+    let button = button.variant(ButtonVariant::Outline).control_size(ControlSize::Small);
+    button.bind(&state, move |s: &mut App| s.copies.entry(own.clone()).or_default())
 }
 
 /// Between the cards of a page.

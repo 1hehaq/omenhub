@@ -1052,3 +1052,63 @@ fn the_processors_power_is_read_while_someone_watches() {
     sim.run(60);
     assert_eq!(sim.service.status().cpu_watts, None, "an old number is no number");
 }
+
+// ---- Wi-Fi --------------------------------------------------------------------------------------
+
+const WIFI: &str = "/sys/class/net/wlan0/power_save";
+
+/// A laptop whose Wi-Fi adapter sleeps between packets.
+fn with_wifi() -> Fixture {
+    let f = Fixture::new();
+    f.set("/sys/class/net/wlan0/phy80211/name", "phy0");
+    f.set(WIFI, "1");
+    f
+}
+
+#[test]
+fn wifi_is_left_to_the_system_until_somebody_decides() {
+    let mut sim = Sim::on(with_wifi(), &Settings::default());
+    sim.run(100);
+    sim.f.set(WIFI, "0");
+    sim.run(100);
+    assert_eq!((sim.f.get(WIFI).as_str(), sim.writes()), ("0", vec![]));
+}
+
+#[test]
+fn wifi_stays_awake_whatever_the_next_connection_sets() {
+    let mut sim = Sim::on(with_wifi(), &Settings::default());
+    sim.apply(|s| s.wifi_saving = Some(false)).expect("accepted");
+    assert_eq!(sim.f.get(WIFI), "0", "at once");
+    sim.run(60);
+    assert_eq!(sim.writes(), ["power_save=0"], "once is enough");
+    sim.f.set(WIFI, "1");
+    sim.run(30);
+    assert_eq!(sim.f.get(WIFI), "0", "another program had set it for a new connection");
+
+    sim.apply(|s| s.wifi_saving = None).expect("accepted");
+    assert_eq!(sim.f.get(WIFI), "1", "as it was before");
+    sim.writes();
+    sim.run(100);
+    assert_eq!(sim.writes(), Vec::<String>::new());
+}
+
+#[test]
+fn wifi_is_given_back_when_the_service_stops() {
+    for switching_off in [false, true] {
+        let mut sim = Sim::on(with_wifi(), &with(|s| s.wifi_saving = Some(false)));
+        assert_eq!(sim.f.get(WIFI), "0", "from the start");
+        sim.service.stop(switching_off);
+        assert_eq!(sim.f.get(WIFI), "1");
+    }
+}
+
+#[test]
+fn a_wifi_adapter_that_refuses_is_not_taken_for_the_firmware() {
+    let f = with_wifi();
+    let mut sim = Sim::on(f, &Settings::default());
+    sim.service.note(Part::Wifi, Err("no".into()));
+    sim.service.act(sim.now);
+    assert_eq!(sim.service.status().alert, None, "nothing is asked of it any more");
+    assert_eq!(refusal(Part::Wifi, "no"), "The Wi-Fi adapter refused a change (no).");
+    assert_eq!(refusal(Part::Fans, "no"), "The firmware refused a change (no).");
+}

@@ -78,7 +78,12 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | Screens are read every three seconds, only on the pages that show them, and on a thread of their own | a desktop that takes its time must not hold up the window | a change made elsewhere shows up three seconds later |
 | The service listens to the OMEN key, and a helper in your session is told | reading keys needs rights that no window should have; a shortcut would have to be written into the settings of every desktop there is | with two helpers only the one started last is told |
 | The helper is started by the autostart folder | all desktops know it | small window managers without it need one line in their own start file |
-| No page for the network booster and the "optimizer" of OMEN Gaming Hub | they manage Windows programs, not the laptop | two pages less |
+| No page for the "optimizer" of OMEN Gaming Hub | it manages Windows programs, not the laptop | a page less |
+| The Network page shows and does not "boost" | a connection is slow because of the signal, the router or the line, and holding other programs back changes none of them. The page tells which it is | whoever wants to hold a program back needs another tool |
+| The delay is measured to the router and no further | omenhub asks no server on the internet for anything | a slow line behind the router does not show in it |
+| Programs are counted for TCP only, and the page says so | Linux keeps no account of UDP that a program without rights could read | calls and games are in "Everything else" |
+| The service sets Wi-Fi power saving again whenever it looks | NetworkManager sets its own value with each new connection | up to 25 seconds in which it is as the system had it |
+| The service has the right to change the network, for this one switch | Linux asks for it even to keep an adapter awake | who takes over the service could do that, too. It has no other way in than its socket |
 
 ## Other models
 

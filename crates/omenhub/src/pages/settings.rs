@@ -2,10 +2,10 @@
 
 use omen_core::Caps;
 use rune::{El, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Switch};
+use rune_kit::{CopyButton, SegmentedControl, Switch};
 use rune_theme_opencode::icons as ic;
 
-use super::{Question, fact, start_service};
+use super::{Question, copy_button, fact, start_service};
 use crate::app::{App, Ask, Service};
 use crate::desktop;
 use crate::icons;
@@ -172,16 +172,7 @@ fn about(s: &App, look: &Look) -> El {
                 .child(text(format!("omenhub {}", env!("CARGO_PKG_VERSION"))).font(CARD_TITLE).color(k.c.text_base))
                 .child(about_text(k, "A control panel for HP OMEN and Victus laptops on Linux. Free software under the MIT licence.")),
         )
-        .child(
-            Button::new("Copy details")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut App, tx: &mut rune::Tx| {
-                    tx.copy(details(s));
-                    tx.announce("Copied", rune::LiveRegion::Polite);
-                })
-                .build(k),
-        );
+        .child(copy_button(s, "details", CopyButton::lazy(|s: &mut App| Some(details(s)))).label("Copy details").show_label(true).build(k));
     let facts = col()
         .key("facts")
         .w_full()

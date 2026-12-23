@@ -33,10 +33,12 @@ shows what it measured.*
 | Battery charge limit | – | 50 to 95 % |
 | Refresh rate | – | for each monitor, on [most desktops](#on-your-desktop) |
 | Modes for charger and battery | – | ✓ |
+| Network | a "booster" | signal, speed, delay to the router, which program uses it, addresses, Wi-Fi power saving |
 | Command line | – | `omenctl` |
 
-Not here, on purpose: network booster, background program killer, game library, rewards and OMEN AI,
-which are not about the laptop, and undervolting, which can crash it.
+Not here, on purpose: the network booster, which holds programs back and makes no connection faster,
+the background program killer, game library, rewards and OMEN AI, which are not about the laptop, and
+undervolting, which can crash it.
 
 <p align="center"><img src="docs/images/cooling-dark.png" width="900" alt="The Cooling page: both fans, the four ways to control them, and the curve editor with the current temperature on it"></p>
 <p align="center"><img src="docs/images/lighting-dark.png" width="900" alt="The Lighting page: the keyboard with its four zones in their colours, the effects, and a colour picker"></p>
@@ -113,6 +115,9 @@ battery back to the firmware first.
   processor registers or voltages.
 - **A way out.** If the laptop goes down soon after loading the module, the next start leaves it out.
   `omenhub=off` on the kernel command line leaves out everything.
+- **Nothing leaves it.** omenhub asks no server for anything and reports to nobody. All it ever sends is
+  a short question to your own router, every two seconds while the Network page is open, to see how long
+  the answer takes.
 
 How and why is in [docs/architecture.md](docs/architecture.md).
 
@@ -126,6 +131,7 @@ omenctl fan curve                or auto, max, or a speed such as 3500
 omenctl cpu 45                   watts, or default
 omenctl light static 00c0ff ffffff 3d7bff 6a4cff   left, WASD, centre, right
 omenctl charge 80                percent, or off
+omenctl wifi-saving off          or on, or system
 omenctl key COMMAND              run a command when the OMEN key is pressed
 ```
 
@@ -168,7 +174,8 @@ Measured on a 16-xd0xxx, in per cent of one of the sixteen processor threads:
 | Service, fans automatic and light still | under 0.1 % | 3.4 MB |
 
 The first picture is there 30 ms after the start. The discrete graphics chip stays asleep all the
-time: omenhub never wakes it, neither to read it nor to draw.
+time: omenhub never wakes it, neither to read it nor to draw. The Network page looks around every two
+seconds while it is open, which takes 2 ms.
 
 ## Working on it
 

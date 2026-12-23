@@ -3,6 +3,7 @@
 pub mod chart;
 pub mod cores;
 pub mod curve;
+pub mod flows;
 pub mod gauge;
 pub mod keyboard;
 pub mod plot;

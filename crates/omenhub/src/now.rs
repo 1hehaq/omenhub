@@ -24,6 +24,19 @@ pub struct Now {
     pub fan_top: Option<u16>,
     pub gpu: Gpu,
     pub chassis: Option<[u16; 2]>,
+    /// The connection in use, and how long the router takes to answer, in ms. Only known while the
+    /// page about them is open.
+    pub link: Option<Link>,
+    pub delay: Option<f32>,
+}
+
+/// What limits a connection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Link {
+    /// The signal, from 0 to 1.
+    Air(f32),
+    /// How much a cable carries, in Mbit/s.
+    Cable(u32),
 }
 
 impl Now {
@@ -60,6 +73,7 @@ impl Now {
         row.set(Series::DiskWrite, s.disk.map(|r| r.output as f32));
         row.set(Series::NetDown, s.net.map(|r| r.input as f32));
         row.set(Series::NetUp, s.net.map(|r| r.output as f32));
+        row.set(Series::Delay, self.delay);
         let flow = s.battery.and_then(|b| b.watts.map(|w| if b.charge == Charge::Discharging { -w } else { w }));
         row.set(Series::BatteryWatts, flow);
         row
@@ -132,12 +146,13 @@ listed! {
     DiskRead, DiskWrite, NetDown, NetUp,
     SsdTemp, WifiTemp, MemoryTemp, DeckTemp, AirTemp,
     BatteryPercent, BatteryWatts, BatteryVolts, BatteryEnergy, BatteryHealth,
+    LinkPercent,
 }
 
 listed! {
     /// Something shown as a part of a whole, from 0 to 1.
     Level, LEVELS:
-    CpuTemp, CpuLoad, GpuTemp, GpuLoad, GpuMemory, IgpuLoad, CpuFan, GpuFan, Fans, Memory, Battery, BatteryHealth,
+    CpuTemp, CpuLoad, GpuTemp, GpuLoad, GpuMemory, IgpuLoad, CpuFan, GpuFan, Fans, Memory, Battery, BatteryHealth, Link,
 }
 
 const GB: f32 = 1024.0 * 1024.0 * 1024.0;
@@ -215,6 +230,7 @@ impl Value {
             Value::BatteryVolts => now.battery(|b| b.volts).map(|v| format!("{v:.1}")),
             Value::BatteryHealth => percent(Level::BatteryHealth.of(now)),
             Value::BatteryEnergy => now.battery(|b| b.energy).map(|e| format!("{e:.1}")),
+            Value::LinkPercent => percent(Level::Link.of(now)),
         })
     }
 }
@@ -240,6 +256,13 @@ impl Level {
             Level::Memory => s.memory.filter(|m| m.total > 0).map(|m| m.used as f32 / m.total as f32),
             Level::BatteryHealth => now.battery(|b| b.health()),
             Level::Battery => s.battery.map(|b| f32::from(b.percent) / 100.0),
+            // A signal is as good as it is; a cable is as full as its busier direction.
+            Level::Link => match now.link? {
+                Link::Air(strength) => Some(strength),
+                Link::Cable(mbits) => {
+                    s.net.filter(|_| mbits > 0).map(|r| (r.input.max(r.output) * 8.0 / (f64::from(mbits) * 1e6)) as f32)
+                }
+            },
         }
     }
 }
@@ -339,6 +362,16 @@ mod tests {
     fn fans_fill_their_meters_at_their_own_top_speed() {
         let now = Now { fan_rpm: Some([5500, 2750]), fan_top: Some(5500), ..Now::default() };
         assert_eq!([Level::CpuFan, Level::GpuFan, Level::Fans].map(|l| l.of(&now)), [Some(1.0), Some(0.5), Some(0.75)]);
+    }
+
+    #[test]
+    fn a_connection_is_as_good_as_its_signal_or_as_full_as_its_cable() {
+        let mut now = Now { link: Some(Link::Air(0.64)), ..Now::default() };
+        assert_eq!(show(Value::LinkPercent, &now), "64");
+        now.link = Some(Link::Cable(1000));
+        assert_eq!(show(Value::LinkPercent, &now), UNKNOWN);
+        now.sample.net = Some(Rates { input: 31.25e6, output: 1e6 });
+        assert_eq!((Level::Link.of(&now), show(Value::LinkPercent, &now)), (Some(0.25), "25".into()));
     }
 
     #[test]

@@ -19,6 +19,11 @@ impl Root {
         Root(dir.into())
     }
 
+    /// Whether this is the machine itself, whose kernel can be asked other things than files.
+    pub fn is_real(&self) -> bool {
+        self.0 == Path::new("/")
+    }
+
     /// Where an absolute path really is.
     pub fn path(&self, absolute: &str) -> PathBuf {
         self.0.join(absolute.trim_start_matches('/'))

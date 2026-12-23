@@ -2,7 +2,7 @@
 //! and what is written has to fit into its box.
 
 use omen_core::{Effect, FanMode, FanState, Gpu, GpuBoost, GpuSample, Mux, Profile, Rgb, Zone};
-use omen_hw::{Charge, Machine, Memory, Rates};
+use omen_hw::{Adapter, Charge, Contact, Delay, Machine, Medium, Memory, Network, Program, Rates, Wifi};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::{self, App, Ask, Page};
@@ -93,7 +93,7 @@ fn work(rt: &mut Runtime<App>, control: &ElementInfo, done: impl Fn(&App) -> boo
 fn kept(s: &App) -> String {
     let laptop = (&s.settings, s.status.profile, &s.trouble, s.busy);
     let window = (s.page, s.prefs, s.sidebar, &s.menus, s.asking, s.zone, s.hsv, &s.typed, s.has_key, s.editor.fan);
-    format!("{laptop:?} {window:?}")
+    format!("{laptop:?} {window:?} {:?}", s.copies)
 }
 
 /// A scene, a control in it, and whether that did what it says.
@@ -136,10 +136,16 @@ const DOES: &[Does] = &[
     ("graphics-asking", "Switch at the next start", |s| s.asking.is_none()),
     ("display", "75 Hz", |s| s.busy),
     ("battery", "Stop charging early", |s| s.settings.battery.limit.is_none()),
+    ("network", "On", |s| s.settings.wifi_saving == Some(true)),
+    ("network", "Off", |s| s.settings.wifi_saving == Some(false)),
+    ("network", "Copy IPv4 address", |s| s.copies["address-0"].is_copied()),
+    ("network", "Copy Router", |s| s.copies["router"].is_copied()),
+    ("network-cable", "System", |s| s.settings.wifi_saving.is_none()),
     ("settings", "Light", |s| s.prefs.appearance == Appearance::Light),
     ("settings", "Dark", |s| s.prefs.appearance == Appearance::Dark),
     ("settings", "°F", |s| s.prefs.degrees == Degrees::Fahrenheit),
     ("settings", "OMEN key opens omenhub", |s| !s.has_key),
+    ("settings", "Copy details", |s| s.copies["details"].is_copied()),
     ("settings", "Start with the laptop", |s| s.busy),
     ("cooling-untried", "Open Settings", |s| s.page == Page::Settings),
     ("battery-plain", "10 min", |s| s.prefs.range == Range::TenMinutes),
@@ -191,6 +197,9 @@ in_scenes! { every_control_does_something:
     the_question_about_the_wiring "graphics-asking",
     display "display",
     battery "battery",
+    network "network",
+    network_over_a_cable "network-cable",
+    no_network "network-off",
     settings "settings",
     cooling_on_an_untried_laptop "cooling-untried",
     battery_on_a_plain_laptop "battery-plain",
@@ -199,33 +208,58 @@ in_scenes! { every_control_does_something:
     settings_with_untried_controls "settings-allowed",
 }
 
+const NO_SERVICE: Case<App> = ("no service", |s| {
+    s.hear(News::Lost(Absence::Stopped));
+});
+const NO_CONTROLS: Case<App> = ("no controls", |s| s.status.caps = Default::default());
+
 /// What cannot be set may not look as if it had been: nothing at all without the service, and on a
 /// laptop without a control not that one.
 fn nothing_pretends(scene_name: &str) {
-    let cases: [Case<App>; 2] = [
-        ("no service", |s| {
-            s.hear(News::Lost(Absence::Stopped));
-        }),
-        ("no controls", |s| s.status.caps = Default::default()),
-    ];
-    for (case, set) in cases {
-        let mut s = scene(scene_name);
-        set(&mut s);
-        let laptop = |s: &App| format!("{:?}", (&s.settings, s.status.profile, s.asking));
-        let before = laptop(&s);
-        let mut rt = window(s, TALL);
-        let own: Vec<_> = controls(&rt).into_iter().filter(|c| c.path.contains("/main-pane/")).collect();
-        assert_eq!(own.iter().any(|c| name(c) == "Start service"), case == "no service", "the way out");
-        for control in own {
-            let (all, at) = (kept(&rt.state), format!("{case}, {scene_name}: {} {:?}", control.role, name(&control)));
-            work(&mut rt, &control, |_| false);
-            assert_eq!(laptop(&rt.state), before, "{at}");
-            let idle = kept(&rt.state) == all && !control.item_selected;
-            assert!(control.disabled || !idle, "{at} does nothing and does not say so");
-            rt.state.busy = false;
-            settle(&mut rt);
-        }
+    for case in [NO_SERVICE, NO_CONTROLS] {
+        nothing_pretends_with(scene_name, case);
     }
+}
+
+fn nothing_pretends_with(scene_name: &str, (case, set): Case<App>) {
+    let mut s = scene(scene_name);
+    set(&mut s);
+    let laptop = |s: &App| format!("{:?}", (&s.settings, s.status.profile, s.asking));
+    let before = laptop(&s);
+    let mut rt = window(s, TALL);
+    let own: Vec<_> = controls(&rt).into_iter().filter(|c| c.path.contains("/main-pane/")).collect();
+    assert_eq!(own.iter().any(|c| name(c) == "Start service"), case == NO_SERVICE.0, "the way out");
+    for control in own {
+        let (all, at) = (kept(&rt.state), format!("{case}, {scene_name}: {} {:?}", control.role, name(&control)));
+        work(&mut rt, &control, |_| false);
+        assert_eq!(laptop(&rt.state), before, "{at}");
+        let idle = kept(&rt.state) == all && !control.item_selected;
+        assert!(control.disabled || !idle, "{at} does nothing and does not say so");
+        rt.state.busy = false;
+        settle(&mut rt);
+    }
+}
+
+/// The adapter is not HP's, so what the laptop has of theirs is no matter here.
+#[test]
+fn the_wifi_adapter_needs_only_the_service() {
+    nothing_pretends_with("network", NO_SERVICE);
+    let mut s = scene("network");
+    NO_CONTROLS.1(&mut s);
+    let mut rt = window(s, TALL);
+    rt.click_by_role("radio", "Off");
+    assert_eq!(rt.state.settings.wifi_saving, Some(false));
+}
+
+#[test]
+fn a_button_that_copied_says_so_for_a_moment() {
+    let mut rt = window(scene("network"), TALL);
+    rt.click_by_role("button", "Copy Router");
+    assert_eq!(rt.take_copy_request().as_deref(), Some("192.168.1.1"));
+    settle(&mut rt);
+    assert_eq!(rt.find_all_by_role("button", "Copied").len(), 1);
+    rt.state.open(Page::Battery);
+    assert!(rt.state.copies.is_empty(), "nobody would wait for them on another page");
 }
 
 in_scenes! { nothing_pretends:
@@ -236,6 +270,49 @@ in_scenes! { nothing_pretends:
     a_moving_light "lighting-wave",
     graphics "graphics",
     battery "battery",
+}
+
+/// With the longest names that there are in shops, and all the addresses that an adapter can have.
+fn wide_network(rates: Rates) -> Network {
+    let ip = |s: &str| s.parse().expect("an address");
+    let wifi = Wifi {
+        network: "FRITZ!Box 7590 AX Gastzugang 5G".into(),
+        signal: Some(-100),
+        frequency: Some(7115),
+        width: Some(320),
+        generation: Some(6),
+        receives: Some(5764.8),
+        sends: Some(866.7),
+    };
+    let wide = Adapter {
+        name: "wlp0s20f3u1u4i2".into(),
+        medium: Medium::Wifi,
+        model: Some("Killer Wi-Fi 6E AX1675i 160MHz".into()),
+        driver: Some("brcmfmac_wcc_usb".into()),
+        contact: Contact::Connected,
+        wifi: Some(wifi),
+        saving: Some(true),
+        speed: None,
+        hardware: Some("dd:dd:dd:dd:dd:dd".into()),
+        addresses: vec![ip("192.168.188.188"), ip("2001:db8:dddd:dddd:dddd:dddd:dddd:dddd"), ip("fd88:8888:8888:8888:8888:8888:8888:8888")],
+        router: Some(ip("fe80::dddd:dddd:dddd:dddd")),
+        received: 888_800_000_000,
+        sent: 99_940_000_000,
+    };
+    let other = |name: &str, medium, contact| Adapter { name: name.into(), medium, contact, wifi: None, saving: None, speed: Some(2500), ..wide.clone() };
+    let program = |i| Program { name: format!("Isolated Web Co{i}"), rates };
+    Network {
+        adapters: vec![
+            wide.clone(),
+            other("enp0s20f0u1u4i2", Medium::Cable, Contact::Connected),
+            other("wwp0s20f0u1u4i2", Medium::Mobile, Contact::None),
+        ],
+        tunnel: Some("tailscale-work0".into()),
+        name_servers: vec![ip("2001:db8:dddd:dddd:dddd:dddd:dddd:dddd"); 3],
+        delay: Some(Delay::Ms(998.6)),
+        programs: (0..9).map(program).collect(),
+        rest: Some(rates),
+    }
 }
 
 /// Every number as long as it gets.
@@ -261,7 +338,8 @@ fn at_its_widest(s: &mut App) {
         memory_used_mb: Some(6088),
         memory_total_mb: Some(6141),
     });
-    s.now = Now { sample, gpu, fan_rpm: Some([8800, 8800]), fan_top: Some(6200), chassis: Some([104, 104]) };
+    s.now = Now { sample, gpu, fan_rpm: Some([8800, 8800]), fan_top: Some(6200), chassis: Some([104, 104]), ..Now::default() };
+    s.meet(wide_network(rates));
     s.status.fan_target = Some([6200, 5800]);
     s.status.fan_state = Some(FanState::Curve);
     s.prefs.degrees = Degrees::Fahrenheit;
@@ -295,7 +373,16 @@ fn pages_show_no_control_that_the_laptop_does_not_have() {
 
 /// Nothing to read anywhere.
 fn at_its_emptiest(s: &mut App) {
+    let bare = |a: &Adapter| Adapter {
+        name: a.name.clone(),
+        medium: a.medium,
+        contact: a.contact,
+        wifi: a.wifi.is_some().then(Wifi::default),
+        ..Adapter::default()
+    };
+    let adapters = s.network.iter().flat_map(|n| n.adapters.iter().map(bare)).collect();
     s.now = Now { gpu: Gpu::Asleep, ..Now::default() };
+    s.meet(Network { adapters, ..Network::default() });
     *s.history.borrow_mut() = Default::default();
     s.refresh();
 }
@@ -360,6 +447,9 @@ in_scenes! { everything_fits:
     the_other_wiring "graphics-discrete",
     display "display",
     battery "battery",
+    network "network",
+    network_over_a_cable "network-cable",
+    no_network "network-off",
     settings "settings",
     performance_on_a_plain_laptop "performance-plain",
     cooling_on_an_untried_laptop "cooling-untried",
@@ -389,7 +479,7 @@ fn the_sidebar_fits_as_wide_as_it_is_dragged() {
 /// These numbers change without a new layout, so that following the pointer costs nothing.
 #[test]
 fn the_numbers_at_the_pointer_stay_in_their_box_and_on_their_card() {
-    for scene_name in ["overview", "performance", "cooling", "battery"] {
+    for scene_name in ["overview", "performance", "cooling", "battery", "network"] {
         let mut s = scene(scene_name);
         s.prefs.range = Range::TenMinutes;
         at_its_widest(&mut s);

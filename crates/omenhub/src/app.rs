@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use omen_core::wire::{self, Report, Request};
 use omen_core::{CPU_RANGE, Effect, FAN_RANGE, Gpu, Lighting, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
-use omen_hw::{Charge, Machine, Root, outputs};
+use omen_hw::{Charge, Delay, Machine, Network, NetworkWatch, Root, outputs};
 use rune::{AppSpec, Cx, El, KeyEvent, PrewarmEffects, Tx, Waker, col, row};
 use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{ColorInputState, ControlSize, Hsv, Kit, SelectState};
+use rune_kit::{ColorInputState, ControlSize, CopyButtonState, Hsv, Kit, SelectState};
 use rune_theme_opencode::icons as ic;
 
 use crate::feed::{Feed, Reading};
@@ -24,12 +24,13 @@ use crate::now::{Now, Readouts};
 use crate::prefs::Prefs;
 use crate::screens::{self, Displays};
 use crate::theme::{Heat, Look, PAGE_TITLE};
-use crate::ui::chart::Chart;
+use crate::ui::chart::{Chart, Ink};
 use crate::ui::cores::Cores;
 use crate::ui::curve::Editor;
+use crate::ui::flows::Flows;
 use crate::ui::keyboard::Keyboard;
 use crate::ui::rotor::Rotor;
-use crate::ui::tile::{Spark, Tint};
+use crate::ui::tile::Spark;
 use crate::{desktop, icons, pages};
 
 /// The sidebar's width, and the least and the most it can be dragged to.
@@ -49,11 +50,12 @@ pub enum Page {
     Graphics,
     Display,
     Battery,
+    Network,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Overview,
         Page::Performance,
         Page::Cooling,
@@ -61,6 +63,7 @@ impl Page {
         Page::Graphics,
         Page::Display,
         Page::Battery,
+        Page::Network,
         Page::Settings,
     ];
 
@@ -73,6 +76,7 @@ impl Page {
             Page::Graphics => "Graphics",
             Page::Display => "Display",
             Page::Battery => "Battery",
+            Page::Network => "Network",
             Page::Settings => "Settings",
         }
     }
@@ -86,6 +90,7 @@ impl Page {
             Page::Graphics => &icons::GRAPHICS,
             Page::Display => &ic::MONITOR,
             Page::Battery => &icons::BATTERY,
+            Page::Network => &icons::NETWORK,
             Page::Settings => &ic::SETTINGS_GEAR,
         }
     }
@@ -124,8 +129,9 @@ struct Outline {
 
 /// Around the panel that holds the page.
 const FRAME_INSET: f32 = 8.0;
-/// Between two looks at the screens.
+/// Between two looks at the screens, and at the network.
 const SCREENS_EVERY: Duration = Duration::from_secs(3);
+const NETWORK_EVERY: Duration = Duration::from_secs(2);
 /// Between two pictures of a moving light.
 const FRAME: Duration = Duration::from_millis(42);
 
@@ -145,7 +151,7 @@ pub struct App {
     pub now: Now,
     pub history: Rc<RefCell<History>>,
     pub readouts: Readouts,
-    pub charts: [Chart; 5],
+    pub charts: [Chart; 7],
     pub rotors: [Rotor; 2],
     pub cores: Cores,
     pub sparks: [Spark; 3],
@@ -162,6 +168,8 @@ pub struct App {
     pub accent: Option<Rgb>,
     /// `None` until somebody has looked.
     pub displays: Option<Displays>,
+    pub network: Option<Network>,
+    pub flows: Flows,
     /// Whether the OMEN key opens this window.
     pub has_key: bool,
     /// Whether the service starts with the laptop.
@@ -170,6 +178,8 @@ pub struct App {
     pub asking: Option<Ask>,
     /// Whether the menus of this page are open, by their keys. See `pages::menu`.
     pub menus: BTreeMap<String, SelectState>,
+    /// What the buttons that copy something say, by their keys. See `pages::copy_button`.
+    pub copies: BTreeMap<String, CopyButtonState>,
     /// Something started by a button is still running.
     pub busy: bool,
     pub service: Service,
@@ -190,6 +200,7 @@ pub struct App {
     visible: bool,
     feed: Feed,
     look: Lookout<Displays>,
+    network_look: Lookout<Network>,
     link: Link,
     readings: Option<Receiver<Reading>>,
     news: Option<Receiver<News>>,
@@ -213,9 +224,9 @@ impl App {
             rotors: Default::default(),
             cores: Cores::default(),
             sparks: [
-                spark(&[(Series::Memory, Tint::Third)], Some(1.0)),
-                spark(&[(Series::DiskRead, Tint::Plain), (Series::DiskWrite, Tint::Third)], None),
-                spark(&[(Series::NetDown, Tint::Plain), (Series::NetUp, Tint::Third)], None),
+                spark(&[(Series::Memory, Ink::Third)], Some(1.0)),
+                spark(&[(Series::DiskRead, Ink::Muted), (Series::DiskWrite, Ink::Third)], None),
+                spark(&[(Series::NetDown, Ink::Muted), (Series::NetUp, Ink::Third)], None),
             ],
             editor: Editor::new(&history),
             history,
@@ -225,10 +236,13 @@ impl App {
             typed: ColorInputState::new(Hsv::new(0.0, 1.0, 1.0)),
             accent: None,
             displays: None,
+            network: None,
+            flows: Flows::default(),
             has_key: false,
             at_boot: None,
             asking: None,
             menus: BTreeMap::new(),
+            copies: BTreeMap::new(),
             busy: false,
             service: Service::default(),
             told: false,
@@ -243,6 +257,7 @@ impl App {
             visible: false,
             feed: Feed::default(),
             look: Lookout::default(),
+            network_look: Lookout::default(),
             link: Link::default(),
             readings: None,
             news: None,
@@ -267,6 +282,10 @@ impl App {
                 Displays { screens, outputs: outputs(&Root::default()) }
             }
         });
+        self.network_look = Lookout::start("network", NETWORK_EVERY, wake.clone(), {
+            let mut watch = NetworkWatch::new(Root::default());
+            move || watch.look(Instant::now())
+        });
         let (tx, rx) = channel();
         self.readings = Some(rx);
         self.feed = Feed::start(tx, wake.clone());
@@ -284,14 +303,36 @@ impl App {
     }
 
     /// Has only that looked at which the page shows.
-    fn attend(&self) {
+    fn attend(&mut self) {
         self.look.want(self.visible && matches!(self.page, Page::Graphics | Page::Display));
+        self.network_look.want(self.shows_network());
+        if !self.shows_network() {
+            // It would be drawn on as if somebody still measured it.
+            self.now.delay = None;
+        }
+    }
+
+    fn shows_network(&self) -> bool {
+        self.visible && self.page == Page::Network
+    }
+
+    /// Takes in a look at the network.
+    pub fn meet(&mut self, network: Network) {
+        self.now.link = pages::network::link(&network);
+        self.now.delay = match network.delay {
+            Some(Delay::Ms(ms)) => Some(ms),
+            _ => None,
+        };
+        self.flows.follow(pages::network::flows(&network));
+        self.network = Some(network);
+        self.readouts.refresh(&self.now, self.prefs.degrees);
     }
 
     /// Opens a page.
     pub fn open(&mut self, page: Page) {
         self.page = page;
         self.menus.clear();
+        self.copies.clear();
         self.look_around();
         self.attend();
     }
@@ -368,6 +409,14 @@ impl App {
         if let Some(displays) = self.look.news() {
             self.displays = Some(displays);
             rebuild = true;
+        }
+        // One that was on its way when the page was left comes too late.
+        if let Some(network) = self.network_look.news().filter(|_| self.shows_network()) {
+            self.meet(network);
+            rebuild = true;
+        }
+        for copied in self.copies.values_mut() {
+            rebuild |= copied.poll(tx.clock());
         }
         while let Ok(result) = self.jobs.1.try_recv() {
             self.busy = false;

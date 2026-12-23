@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use omen_core::{Automation, Effect, FanMode, Gpu, GpuBoost, Lighting, Mux, Profile, Settings, Status};
-use omen_hw::{Battery, Controls, FanCommand, GpuWatch, Machine, PackageMeter, Root, Sampler};
+use omen_hw::{Battery, Controls, FanCommand, GpuWatch, Machine, PackageMeter, Root, Sampler, WifiPower};
 
 use crate::charge;
 use crate::drive::FanDriver;
@@ -67,6 +67,12 @@ enum Part {
     GpuBoost,
     Charging,
     Keyboard,
+    Wifi,
+}
+
+fn refusal(part: Part, why: &str) -> String {
+    let who = if part == Part::Wifi { "The Wi-Fi adapter" } else { "The firmware" };
+    format!("{who} refused a change ({why}).")
 }
 
 #[derive(Debug)]
@@ -83,6 +89,7 @@ pub struct Service {
     engine: FanEngine,
     driver: FanDriver,
     light: Light,
+    wifi: WifiPower,
     fans_read: Option<Duration>,
     chassis_read: Option<Duration>,
     on_ac: Option<bool>,
@@ -124,6 +131,7 @@ impl Service {
             engine: FanEngine::default(),
             driver: FanDriver::new(&controls),
             light: Light::default(),
+            wifi: WifiPower::new(root.clone()),
             controls,
             root,
             store,
@@ -294,9 +302,12 @@ impl Service {
         self.apply_limits();
         self.hold_charge(now);
         self.shine(now);
+        // Whoever connects to a network sets this again, so once is not enough.
+        let wifi = self.wifi.set(self.settings.wifi_saving);
+        self.note(Part::Wifi, wifi);
         self.status.alert = (self.engine.alert().map(str::to_owned))
             .or_else(|| self.storage_problem.clone())
-            .or_else(|| self.problems.values().next().map(|e| format!("The firmware refused a change ({e}).")));
+            .or_else(|| self.problems.first_key_value().map(|(part, why)| refusal(*part, why)));
     }
 
     fn drive_fans(&mut self, now: Duration) {
@@ -532,6 +543,7 @@ impl Service {
         if let Some(light) = self.lighting() {
             let _ = self.light.settle(&light, &self.controls);
         }
+        let _ = self.wifi.set(None);
         release(&self.controls, switching_off && self.settings.battery.limit.is_some());
     }
 }

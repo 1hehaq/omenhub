@@ -250,6 +250,8 @@ pub struct Settings {
     pub lighting: Lighting,
     pub battery: Battery,
     pub automation: Automation,
+    /// Whether Wi-Fi adapters sleep between packets. `None` leaves that to the system.
+    pub wifi_saving: Option<bool>,
     /// Whether to use the controls in [`Status::untested`] all the same.
     pub untested: bool,
 }
@@ -261,6 +263,7 @@ impl Default for Settings {
             lighting: Lighting::default(),
             battery: Battery::default(),
             automation: Automation::default(),
+            wifi_saving: None,
             untested: false,
         }
     }
@@ -344,6 +347,7 @@ impl Settings {
                 "battery.limit" => s.battery.limit = optional(value, "off", |v| in_range(v, CHARGE_LIMIT, " %")).map_err(named)?,
                 "auto.ac" => s.automation.on_ac = optional(value, "off", str::parse).map_err(named)?,
                 "auto.battery" => s.automation.on_battery = optional(value, "off", str::parse).map_err(named)?,
+                "wifi.saving" => s.wifi_saving = optional(value, "system", parse_yes_no).map_err(named)?,
                 "untested.allow" => s.untested = parse_yes_no(value).map_err(named)?,
                 _ => {}
             }
@@ -374,6 +378,7 @@ impl Settings {
         w.put("battery.limit", or_word(self.battery.limit, "off"));
         w.put("auto.ac", or_word(self.automation.on_ac, "off"));
         w.put("auto.battery", or_word(self.automation.on_battery, "off"));
+        w.put("wifi.saving", or_word(self.wifi_saving.map(yes_no), "system"));
         w.put("untested.allow", yes_no(self.untested));
         w.finish()
     }
@@ -448,6 +453,7 @@ mod tests {
         };
         s.battery.limit = Some(80);
         s.automation.on_battery = Some(Profile::Eco);
+        s.wifi_saving = Some(false);
         s.untested = true;
         s
     }
@@ -548,9 +554,18 @@ mod tests {
             "light.speed = 0",
             "light.brightness = 101",
             "auto.ac = turbo",
+            "wifi.saving = maybe",
         ] {
             assert!(Settings::parse(text).is_err(), "{text:?} was accepted");
         }
+    }
+
+    #[test]
+    fn wifi_sleeps_as_the_system_likes_until_somebody_decides() {
+        for (value, saving) in [("system", None), ("yes", Some(true)), ("no", Some(false))] {
+            assert_eq!(Settings::parse(&format!("wifi.saving = {value}")).map(|s| s.wifi_saving), Ok(saving));
+        }
+        assert_eq!(Settings::default().wifi_saving, None);
     }
 
     #[test]

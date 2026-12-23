@@ -67,7 +67,12 @@ impl Range {
 pub enum Ink {
     Cpu,
     Gpu,
+    /// What goes out, or the one thing there is.
     Third,
+    /// What comes in, beside what goes out.
+    Muted,
+    /// The one thing there is, beside such a pair.
+    Strong,
 }
 
 impl Ink {
@@ -76,6 +81,8 @@ impl Ink {
             Ink::Cpu => look.cpu,
             Ink::Gpu => look.gpu,
             Ink::Third => look.third,
+            Ink::Muted => look.k.c.icon_muted,
+            Ink::Strong => look.k.c.icon_base,
         }
     }
 }
@@ -87,39 +94,69 @@ pub struct Line {
     pub ink: Ink,
 }
 
+/// What the numbers of a chart count. `top` is the end of its scale: all numbers of a chart have one
+/// unit, and the largest decides between kB and MB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
     Temperature,
     Watts,
     Rpm,
     Percent,
+    /// Of data, from bytes a second.
+    Rate,
+    Millis,
 }
 
 impl Unit {
-    fn name(self, degrees: Degrees) -> &'static str {
+    fn name(self, degrees: Degrees, top: f32) -> &'static str {
         match self {
             Unit::Temperature => degrees.unit(),
             Unit::Watts => "W",
             Unit::Rpm => "rpm",
             Unit::Percent => "%",
+            Unit::Rate => rate_unit(top).1,
+            Unit::Millis => "ms",
         }
     }
 
     /// A number along the axis. Those are round.
-    fn tick(self, value: f32, degrees: Degrees) -> String {
+    fn tick(self, value: f32, degrees: Degrees, top: f32) -> String {
+        let plain = |v: f32| ((v * 100.0).round() / 100.0).to_string();
         match self {
-            Unit::Watts => format!("{value:.0}"),
-            _ => self.show(value, degrees),
+            Unit::Watts | Unit::Millis => plain(value),
+            Unit::Rate => plain(value / rate_unit(top).0),
+            _ => self.show(value, degrees, top),
         }
     }
 
-    fn show(self, value: f32, degrees: Degrees) -> String {
+    fn show(self, value: f32, degrees: Degrees, top: f32) -> String {
         match self {
             Unit::Temperature => format!("{:.0}", degrees.of(value)),
             Unit::Watts => watts(Some(value)).unwrap_or_default(),
             Unit::Rpm => format!("{value:.0}"),
             Unit::Percent => format!("{:.0}", value * 100.0),
+            Unit::Rate => brief(value / rate_unit(top).0),
+            Unit::Millis => brief(value),
         }
+    }
+}
+
+/// The bytes a second that a scale up to `top` counts in, and what they are called.
+fn rate_unit(top: f32) -> (f32, &'static str) {
+    match top {
+        t if t < 1e6 => (1e3, "kB/s"),
+        t if t < 1e9 => (1e6, "MB/s"),
+        _ => (1e9, "GB/s"),
+    }
+}
+
+/// With as many digits as can be read at a glance.
+pub fn brief(value: f32) -> String {
+    match value {
+        v if v < 0.005 => "0".to_owned(),
+        v if v < 0.995 => format!("{v:.2}"),
+        v if v < 9.95 => format!("{v:.1}"),
+        v => format!("{v:.0}"),
     }
 }
 
@@ -151,6 +188,8 @@ pub enum ChartId {
     Load,
     Fans,
     Battery,
+    Speed,
+    Delay,
 }
 
 const CPU: (&str, Ink) = ("Processor", Ink::Cpu);
@@ -160,7 +199,7 @@ const fn line(series: Series, (name, ink): (&'static str, Ink)) -> Line {
     Line { series, name, ink }
 }
 
-static PLOTS: [Plot; 5] = [
+static PLOTS: [Plot; 7] = [
     Plot {
         key: "chart-temperature",
         title: "Temperature",
@@ -195,6 +234,20 @@ static PLOTS: [Plot; 5] = [
         lines: &[line(Series::BatteryWatts, ("Battery", Ink::Third))],
         unit: Unit::Watts,
         scale: Scale::Signed { least: 20.0 },
+    },
+    Plot {
+        key: "chart-speed",
+        title: "Speed",
+        lines: &[line(Series::NetDown, ("Down", Ink::Muted)), line(Series::NetUp, ("Up", Ink::Third))],
+        unit: Unit::Rate,
+        scale: Scale::FromZero { least: 1e5 },
+    },
+    Plot {
+        key: "chart-delay",
+        title: "Delay to the router",
+        lines: &[line(Series::Delay, ("Router", Ink::Strong))],
+        unit: Unit::Millis,
+        scale: Scale::FromZero { least: 10.0 },
     },
 ];
 
@@ -285,13 +338,6 @@ impl Chart {
         let seconds = range.seconds();
         let summaries: Vec<Option<Summary>> =
             self.plot.lines.iter().map(|l| history.summary(l.series, seconds)).collect();
-        for ((line, cells), summary) in self.plot.lines.iter().zip(&self.cells).zip(&summaries) {
-            let now = history.last().and_then(|r| r.get(line.series));
-            let values = [now, summary.map(|s| s.min), summary.map(|s| s.mean), summary.map(|s| s.max)];
-            for (cell, value) in cells.iter().zip(values) {
-                cell.set(self.show(value, degrees));
-            }
-        }
         let scale = match self.plot.scale {
             Scale::Fixed { lo, hi, step } => [lo, hi, step],
             Scale::FromZero { least } => {
@@ -305,15 +351,30 @@ impl Chart {
                 [-hi, hi, hi / 2.0]
             }
         };
-        drop(history);
         let changed = self.shown.scale.replace(scale) != scale || self.shown.range.replace(range) != range;
+        for ((line, cells), summary) in self.plot.lines.iter().zip(&self.cells).zip(&summaries) {
+            let now = history.last().and_then(|r| r.get(line.series));
+            let values = [now, summary.map(|s| s.min), summary.map(|s| s.mean), summary.map(|s| s.max)];
+            for (cell, value) in cells.iter().zip(values) {
+                cell.set(self.show(value, degrees));
+            }
+        }
+        drop(history);
         self.point(self.shown.cursor.get(), degrees);
         self.rev.bump();
         changed
     }
 
     fn show(&self, value: Option<f32>, degrees: Degrees) -> String {
-        value.map_or_else(|| UNKNOWN.to_owned(), |v| self.plot.unit.show(v, degrees))
+        value.map_or_else(|| UNKNOWN.to_owned(), |v| self.plot.unit.show(v, degrees, self.top()))
+    }
+
+    fn unit(&self, degrees: Degrees) -> &'static str {
+        self.plot.unit.name(degrees, self.top())
+    }
+
+    fn top(&self) -> f32 {
+        self.shown.scale.get()[1]
     }
 
     /// Reads the chart at a share of its width, or stops reading it.
@@ -327,7 +388,7 @@ impl Chart {
             self.tip.time.set(ago(age));
             for (line, value) in self.plot.lines.iter().zip(&self.tip.values) {
                 value.set(match row.get(line.series) {
-                    Some(v) => format!("{} {}", self.plot.unit.show(v, degrees), self.plot.unit.name(degrees)),
+                    Some(v) => format!("{} {}", self.show(Some(v), degrees), self.unit(degrees)),
                     None => UNKNOWN.to_owned(),
                 });
             }
@@ -380,7 +441,7 @@ pub fn chart(s: &App, look: &'static Look, id: ChartId, end: Option<El>) -> El {
     let chart = &s.charts[id as usize];
     let degrees = s.prefs.degrees;
     let plot = chart.plot;
-    let title = format!("{}, {}", plot.title, plot.unit.name(degrees));
+    let title = format!("{}, {}", plot.title, chart.unit(degrees));
 
     let [lo, hi, step] = chart.shown.scale.get();
     let mut gutter = el().key("axis").w(GUTTER).h(HEIGHT);
@@ -388,7 +449,7 @@ pub fn chart(s: &App, look: &'static Look, id: ChartId, end: Option<El>) -> El {
     for i in 0..=lines {
         let value = lo + step * i as f32;
         let y = HEIGHT * (1.0 - i as f32 / lines as f32);
-        let label = text(plot.unit.tick(value, degrees)).font(TICK).color(k.c.text_faint);
+        let label = text(plot.unit.tick(value, degrees, hi)).font(TICK).color(k.c.text_faint);
         gutter = gutter.child(row().key(format!("y{i}")).pin(Some(0.0), Some(y - 6.0), Some(8.0), None).justify_end().child(label));
     }
 
@@ -604,6 +665,41 @@ mod tests {
         assert_eq!(c.shown.scale.get()[1], 150.0);
         let cells = &c.cells[0];
         assert_eq!([&cells[0], &cells[1], &cells[3]].map(|t| t.get().to_string()), ["–", "20", "29"]);
+    }
+
+    #[test]
+    fn speeds_are_told_in_the_unit_that_suits_the_scale() {
+        let history = Rc::new(RefCell::new(History::default()));
+        let c = Chart::new(&PLOTS[ChartId::Speed as usize], history.clone());
+        let see = |at: u32, down: f32, up: f32| {
+            let mut row = Row::new(at.into());
+            row.set(Series::NetDown, Some(down));
+            row.set(Series::NetUp, Some(up));
+            history.borrow_mut().push(row);
+            c.refresh(Range::Minute, Degrees::Celsius);
+            let now = [&c.cells[0][0], &c.cells[1][0]].map(|t| t.get().to_string());
+            let unit = c.plot.unit;
+            let top = c.shown.scale.get()[1];
+            (now, unit.name(Degrees::Celsius, top), unit.tick(top, Degrees::Celsius, top))
+        };
+        let words = |a: &str, b: &str| [a.to_owned(), b.to_owned()];
+        assert_eq!(see(0, 800.0, 0.0), (words("0.80", "0"), "kB/s", "100".into()));
+        assert_eq!(see(1, 1_260_000.0, 40_000.0), (words("1.3", "0.04"), "MB/s", "1.5".into()));
+        assert_eq!(see(2, 118e6, 9.7e6), (words("118", "9.7"), "MB/s", "150".into()));
+        assert_eq!(see(3, 1.18e9, 0.0), (words("1.2", "0"), "GB/s", "1.5".into()));
+        c.point(Some(1.0), Degrees::Celsius);
+        assert_eq!(c.tip.values[0].get().to_string(), "1.2 GB/s");
+    }
+
+    #[test]
+    fn numbers_along_an_axis_are_not_rounded_away() {
+        let ticks = |unit: Unit, top: f32, step: f32| -> Vec<String> {
+            (0..=(top / step).round() as u32).map(|i| unit.tick(step * i as f32, Degrees::Celsius, top)).collect()
+        };
+        assert_eq!(ticks(Unit::Millis, 10.0, 2.5), ["0", "2.5", "5", "7.5", "10"]);
+        assert_eq!(ticks(Unit::Rate, 1e6, 0.25e6), ["0", "0.25", "0.5", "0.75", "1"]);
+        assert_eq!(ticks(Unit::Rate, 8e5, 2e5), ["0", "200", "400", "600", "800"]);
+        assert_eq!(ticks(Unit::Watts, 30.0, 10.0), ["0", "10", "20", "30"]);
     }
 
     #[test]

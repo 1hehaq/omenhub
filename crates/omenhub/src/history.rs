@@ -19,7 +19,7 @@ macro_rules! series {
 
 series! {
     CpuTemp, GpuTemp, CpuLoad, GpuLoad, CpuWatts, GpuWatts, CpuFan, GpuFan, BatteryWatts, Memory, DiskRead, DiskWrite,
-    NetDown, NetUp,
+    NetDown, NetUp, Delay,
 }
 
 /// One moment. What was not known then is not a number.

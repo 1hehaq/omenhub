@@ -34,6 +34,14 @@ icons! {
         r#"<path d="M3.5 2.5H12.5L14.5 9.5V13.5H1.5V9.5L3.5 2.5Z" stroke="currentColor" stroke-linejoin="round"/><path d="M1.5 9.5H14.5M4 11.5H7M12 11.5H12.01" stroke="currentColor" stroke-linecap="round"/>"#;
     NETWORK = "omenhub-network"
         r#"<path d="M5 13.5V2.5M5 2.5 2.5 5M5 2.5 7.5 5M11 2.5V13.5M11 13.5 8.5 11M11 13.5 13.5 11" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    WIFI = "omenhub-wifi"
+        r#"<path d="M1.5 6.25A9.25 9.25 0 0 1 14.5 6.25M3.75 8.75A6 6 0 0 1 12.25 8.75M6 11.25A3 3 0 0 1 10 11.25" stroke="currentColor" stroke-linecap="round"/><circle cx="8" cy="13.25" r="1" fill="currentColor"/>"#;
+    WIFI_OFF = "omenhub-wifi-off"
+        r#"<path d="M1.5 6.25A9.25 9.25 0 0 1 4.25 4.35M7.5 3.6A9.25 9.25 0 0 1 14.5 6.25M3.75 8.75A6 6 0 0 1 6.75 7.1M10.25 7.45A6 6 0 0 1 12.25 8.75M6 11.25A3 3 0 0 1 9 10.55" stroke="currentColor" stroke-linecap="round"/><circle cx="8" cy="13.25" r="1" fill="currentColor"/><path d="M2.5 1.75 13.5 13.75" stroke="currentColor" stroke-linecap="round"/>"#;
+    CABLE = "omenhub-cable"
+        r#"<path d="M1.5 2.5H14.5V13.5H1.5V2.5Z" stroke="currentColor" stroke-linejoin="round"/><path d="M4.5 5.5H11.5V9H10V11H6V9H4.5V5.5Z" stroke="currentColor" stroke-linejoin="round"/><path d="M6.5 5.5V7M8 5.5V7M9.5 5.5V7" stroke="currentColor" stroke-linecap="round"/>"#;
+    MOBILE = "omenhub-mobile"
+        r#"<path d="M2.5 13.5V11.5M6.17 13.5V9M9.83 13.5V6M13.5 13.5V2.5" stroke="currentColor" stroke-linecap="round"/>"#;
     LEAF = "omenhub-leaf"
         r#"<path d="M3 13.5C3 13.5 3.25 11.5 4.5 10M4.5 10C3 6.5 5.5 2.5 13.5 2.5 13.5 10.5 9.5 13 6 11.75 5.25 11.5 4.75 10.75 4.5 10ZM4.5 10C5.75 8.25 7.5 7 9.5 6.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#;
     BALANCE = "omenhub-balance"

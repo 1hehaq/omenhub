@@ -48,6 +48,13 @@ for name in module service; do
   cp "$here/../omenhub.ko" "$work/$name/"
 done
 zstd -dqf "$modules/kernel/drivers/power/supply/test_power.ko.zst" -o "$work/service/test_power.ko"
+# A Wi-Fi adapter made of nothing, and all that it needs. Not every kernel comes with one.
+if [[ -e $modules/kernel/drivers/net/wireless/virtual/mac80211_hwsim.ko.zst ]]; then
+  for driver in net/rfkill/rfkill net/wireless/cfg80211 lib/crypto/libarc4 net/mac80211/mac80211 drivers/net/wireless/virtual/mac80211_hwsim; do
+    zstd -dqf "$modules/kernel/$driver.ko.zst" -o "$work/service/${driver##*/}.ko"
+  done
+fi
+cp "$here/../../packaging/omenhubd.service" "$work/service/"
 wait "$service"
 wait "$laptop"
 mkdir "$work/service/run"

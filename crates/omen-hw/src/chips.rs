@@ -44,6 +44,14 @@ fn displays(root: &Root) -> impl Iterator<Item = PathBuf> + use<> {
 
 /// The name a chip is sold by, for drivers that do not know it.
 pub(crate) fn name(root: &Root, device: &Path) -> Option<String> {
+    let line = listed(root, device)?;
+    // "AD107M [GeForce RTX 4050 Max-Q / Mobile]"
+    let known = line.split_once('[').and_then(|(_, rest)| rest.split_once(']')).map(|(name, _)| name.to_owned());
+    Some(known.unwrap_or(line))
+}
+
+/// How a PCI device is listed.
+pub(crate) fn listed(root: &Root, device: &Path) -> Option<String> {
     let id = |file: &str| text(&device.join(file))?.strip_prefix("0x").map(str::to_owned);
     let (vendor, device) = (id("vendor")?, id("device")?);
     let list = NAMES.iter().find_map(|path| File::open(root.path(path)).ok())?;
@@ -51,9 +59,7 @@ pub(crate) fn name(root: &Root, device: &Path) -> Option<String> {
     let mut lines = BufReader::new(list).lines().map_while(Result::ok).skip_while(|line| !line.starts_with(&vendor)).skip(1);
     let found = lines.by_ref().take_while(|line| line.starts_with(['\t', '#']));
     let line = found.into_iter().find_map(|line| line.strip_prefix('\t')?.strip_prefix(&device).map(str::to_owned))?;
-    // "AD107M [GeForce RTX 4050 Max-Q / Mobile]"
-    let known = line.trim().split_once('[').and_then(|(_, rest)| rest.split_once(']')).map(|(name, _)| name);
-    Some(known.unwrap_or(line.trim()).to_owned())
+    Some(line.trim().to_owned())
 }
 
 #[cfg(test)]

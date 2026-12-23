@@ -33,6 +33,8 @@ Usage: omenctl [COMMAND]
   light release                leave the keyboard to the firmware again
   charge <50-95>|off           stop charging at this level
   graphics hybrid|discrete     which GPU drives the built-in display after the next start
+  wifi-saving on|off|system    let Wi-Fi sleep between packets, keep it awake for faster answers, or
+                               leave that to the system
   untested allow|refuse        use what nobody has tried on this model yet, or leave it to the
                                firmware
   key <COMMAND...>             run a command at every press of the OMEN key, until another one takes
@@ -190,6 +192,9 @@ fn change(mut settings: Settings, status: &Status, words: &[&str]) -> Result<Set
         }
         ["charge", "off"] => settings.battery.limit = None,
         ["charge", percent] => settings.battery.limit = Some(number(percent.trim_end_matches('%'))?),
+        ["wifi-saving", "on"] => settings.wifi_saving = Some(true),
+        ["wifi-saving", "off"] => settings.wifi_saving = Some(false),
+        ["wifi-saving", "system"] => settings.wifi_saving = None,
         ["untested", "allow"] => settings.untested = true,
         ["untested", "refuse"] => settings.untested = false,
         _ => return Err(format!("\"{}\" is not a command; try --help", words.join(" "))),
@@ -380,6 +385,9 @@ fn describe(machine: &Machine, sample: &Sample, state: Option<&(Settings, Status
         let limit = settings.battery.limit.map(|l| format!("stops at {l} %"));
         line("Battery", join(vec![Some(format!("{} %", battery.percent)), limit]));
     }
+    if let Some(saving) = settings.wifi_saving {
+        line("Wi-Fi", format!("{} between packets", if saving { "sleeps" } else { "stays awake" }));
+    }
     if let Some(mux) = status.mux_next {
         let later = if status.mux != status.mux_next { " after the next start" } else { "" };
         line("Graphics", format!("{mux}{later}"));
@@ -477,6 +485,8 @@ mod tests {
         assert_eq!(tuning("gpu max").gpu_boost, GpuBoost::Max);
         assert_eq!(after("charge 80%").expect("valid").battery.limit, Some(80));
         assert_eq!(after("charge off").expect("valid").battery.limit, None);
+        let saving = |command| after(command).expect(command).wifi_saving;
+        assert_eq!(["wifi-saving on", "wifi-saving off", "wifi-saving system"].map(saving), [Some(true), Some(false), None]);
 
         let light = after("light static FF0000 00FF00 0000FF FFFFFF").expect("valid").lighting;
         assert_eq!(light.colors[Zone::Left as usize], Rgb::new(255, 0, 0));
@@ -509,7 +519,8 @@ mod tests {
     fn unsafe_and_senseless_commands_are_refused() {
         for command in [
             "fan 0", "fan 1999", "fan 3000 9000", "fan off", "fan manual", "cpu 90", "cpu 256", "charge 20",
-            "light rainbow", "light static FF0000 00FF00", "light static red", "light brightness 101", "dance",
+            "light rainbow", "light static FF0000 00FF00", "light static red", "light brightness 101", "wifi-saving",
+            "wifi-saving maybe", "dance",
         ] {
             assert!(after(command).is_err(), "{command} was accepted");
         }
@@ -548,6 +559,17 @@ mod tests {
         assert!(report(&settings, &status).contains("fans, charge limit: used all the same"));
         status.untested = Caps::default();
         assert!(!report(&settings, &status).contains("Untested"));
+    }
+
+    #[test]
+    fn the_report_tells_who_decides_about_wifi() {
+        let report = |wifi_saving| {
+            let settings = Settings { wifi_saving, ..Settings::default() };
+            describe(&Machine::default(), &Sample::default(), Some(&(settings, laptop())))
+        };
+        assert!(!report(None).contains("Wi-Fi"), "nothing of omenhub's");
+        assert!(report(Some(true)).contains("Wi-Fi       sleeps between packets"));
+        assert!(report(Some(false)).contains("Wi-Fi       stays awake between packets"));
     }
 
     #[test]

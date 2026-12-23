@@ -15,7 +15,10 @@ pub use sample::SCENES;
 #[cfg(any(feature = "pictures", test))]
 pub mod sample {
     use omen_core::{Caps, Effect, FanMode, FanState, Gpu, GpuSample, Lighting, Mux, Profile, Rgb, Settings, Status, Tuning};
-    use omen_hw::{Battery, Charge, Core, Igpu, Machine, Maker, Memory, Output, Rates, Sample, Temperatures};
+    use omen_hw::{
+        Adapter, Battery, Charge, Contact, Core, Delay, Igpu, Machine, Maker, Medium, Memory, Network, Output, Program, Rates, Sample,
+        Temperatures, Wifi,
+    };
 
     use super::{App, Scene};
     use crate::app::{Ask, Page, Service};
@@ -85,6 +88,28 @@ pub mod sample {
             on(s, Page::Battery);
             plain(s);
         }),
+        ("network", |s| on(s, Page::Network)),
+        ("network-cable", |s| {
+            on(s, Page::Network);
+            let mut network = network();
+            network.adapters.swap(0, 1);
+            let [cable, wifi, ..] = &mut network.adapters[..] else { return };
+            (cable.addresses, cable.router) = (std::mem::take(&mut wifi.addresses), wifi.router.take());
+            (cable.contact, cable.speed, cable.received, cable.sent) = (Contact::Connected, Some(1000), 48_300_000_000, 2_140_000_000);
+            (wifi.contact, wifi.wifi) = (Contact::None, None);
+            (network.tunnel, network.delay) = (None, Some(Delay::Ms(0.42)));
+            s.settings.wifi_saving = Some(false);
+            s.meet(network);
+        }),
+        ("network-off", |s| {
+            on(s, Page::Network);
+            let mut network = Network { delay: None, tunnel: None, programs: vec![], ..network() };
+            for adapter in &mut network.adapters {
+                let contact = if adapter.medium == Medium::Wifi { Contact::Off } else { Contact::None };
+                *adapter = Adapter { contact, wifi: None, addresses: vec![], router: None, ..adapter.clone() };
+            }
+            s.meet(network);
+        }),
         ("settings", |s| on(s, Page::Settings)),
         ("settings-untried", |s| {
             on(s, Page::Settings);
@@ -131,6 +156,59 @@ pub mod sample {
     fn on(s: &mut App, page: Page) {
         playing(s);
         s.page = page;
+    }
+
+    /// At home. The addresses are of the kinds that are set aside for private networks and for examples.
+    fn network() -> Network {
+        let ip = |s: &str| s.parse().unwrap_or(std::net::Ipv4Addr::LOCALHOST.into());
+        let program = |name: &str, input, output| Program { name: name.into(), rates: Rates { input, output } };
+        let wifi = Wifi {
+            network: "Fernweh".into(),
+            signal: Some(-58),
+            frequency: Some(5220),
+            width: Some(80),
+            generation: Some(6),
+            receives: Some(1200.9),
+            sends: Some(1080.6),
+        };
+        let adapters = vec![
+            Adapter {
+                name: "wlan0".into(),
+                medium: Medium::Wifi,
+                model: Some("MT7922".into()),
+                driver: Some("mt7921e".into()),
+                contact: Contact::Connected,
+                wifi: Some(wifi),
+                saving: Some(true),
+                hardware: Some("02:1a:7d:da:71:13".into()),
+                addresses: vec![ip("192.168.1.23"), ip("2001:db8:4f2a:1c00:8d3e:52ff:fe07:6b91")],
+                router: Some(ip("192.168.1.1")),
+                received: 12_400_000_000,
+                sent: 1_130_000_000,
+                ..Adapter::default()
+            },
+            Adapter {
+                name: "eno1".into(),
+                model: Some("RTL8111/8168/8211/8411".into()),
+                driver: Some("r8169".into()),
+                hardware: Some("02:1a:7d:da:71:14".into()),
+                ..Adapter::default()
+            },
+        ];
+        Network {
+            adapters,
+            tunnel: Some("wg0".into()),
+            name_servers: vec![ip("9.9.9.9"), ip("149.112.112.112")],
+            delay: Some(Delay::Ms(1.7)),
+            programs: vec![
+                program("steam", 3_840_000.0, 61_000.0),
+                program("firefox", 412_000.0, 38_500.0),
+                program("discord", 21_400.0, 96_200.0),
+                program("System services", 6_300.0, 2_100.0),
+                program("thunderbird", 0.0, 0.0),
+            ],
+            rest: Some(Rates { input: 96_000.0, output: 71_000.0 }),
+        }
     }
 
     /// Smooth and repeatable, for want of an hour of measurements.
@@ -280,8 +358,11 @@ pub mod sample {
                     memory_total_mb: Some(6141),
                 }),
                 chassis: Some([39, 41]),
+                link: None,
+                delay: Some(1.3 + 0.9 * wave(t * 3.0, 1.1) + 24.0 * wave(t * 1.3, 0.7).powi(14)),
             }
         });
+        s.meet(network());
         s.status.fan_target = s.now.fan_rpm.map(|rpm| [rpm[0]; 2]);
     }
 
@@ -299,6 +380,13 @@ pub mod sample {
 
     pub fn idle(s: &mut App) {
         service(s, Profile::Balanced, FanState::Firmware);
-        run(s, |t| Now { sample: sample(t, 0.06), fan_rpm: Some([0, 0]), fan_top: Some(6200), gpu: Gpu::Asleep, chassis: Some([33, 36]) });
+        run(s, |t| Now {
+            sample: sample(t, 0.06),
+            fan_rpm: Some([0, 0]),
+            fan_top: Some(6200),
+            gpu: Gpu::Asleep,
+            chassis: Some([33, 36]),
+            ..Now::default()
+        });
     }
 }

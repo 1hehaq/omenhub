@@ -6,8 +6,15 @@
  */
 #include "check.h"
 
+#include <linux/capability.h>
+#include <linux/genetlink.h>
+#include <linux/nl80211.h>
+#include <net/if.h>
 #include <signal.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
 
+#define UNIT "/omenhubd.service"
 #define PROFILE "/sys/firmware/acpi/platform_profile"
 #define CPU_TEMP "/sys/module/laptop/parameters/cpu_temp"
 #define FN_P "/sys/module/laptop/parameters/fn_p"
@@ -51,19 +58,146 @@ static void does(const char *command)
 	check(!code, "%s%s", command, code ? " failed" : "");
 }
 
+/* For what has to be noticed by the service first. */
+static void does_within(int milliseconds, const char *command)
+{
+	int code = exit_code(start(command));
+
+	for (int i = 0; i < milliseconds / 100 && code; i++) {
+		usleep(100000);
+		code = exit_code(start(command));
+	}
+	check(!code, "%s%s", command, code ? " failed" : "");
+}
+
 static void fails(const char *command)
 {
 	check(exit_code(start(command)) == 1, "%s is refused", command);
 }
 
+/* Gives up all rights but those that systemd leaves to the service. Every program started from here
+ * on has no more than these. */
+static void keep_only_the_rights_of_the_unit(void)
+{
+	static const struct { const char *name; int number; } known[] = {
+		{ "CAP_CHOWN", CAP_CHOWN },
+		{ "CAP_KILL", CAP_KILL },
+		{ "CAP_NET_ADMIN", CAP_NET_ADMIN },
+		{ "CAP_SETGID", CAP_SETGID },
+		{ "CAP_SETUID", CAP_SETUID },
+	};
+	static char unit[8192];
+	unsigned long long keep = 0;
+	int fd = open(UNIT, O_RDONLY), named = 0, found = 0;
+	char *line;
+
+	if (fd < 0 || read(fd, unit, sizeof(unit) - 1) < 0)
+		_exit(126);
+	close(fd);
+	line = strstr(unit, "\nCapabilityBoundingSet=");
+	if (!line)
+		_exit(126);
+	line = strtok(line + strlen("\nCapabilityBoundingSet="), "\n");
+	for (char *word = strtok(line, " "); word; word = strtok(NULL, " "), named++)
+		for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++)
+			if (!strcmp(word, known[i].name)) {
+				keep |= 1ull << known[i].number;
+				found++;
+			}
+	if (!named || named != found)
+		_exit(126);
+	for (int cap = 0; cap <= CAP_LAST_CAP; cap++)
+		if (!(keep >> cap & 1))
+			prctl(PR_CAPBSET_DROP, cap);
+}
+
 static pid_t start_service(void)
 {
-	pid_t pid = start("/omenhubd");
 	struct stat st;
+	pid_t pid;
 
+	fflush(stdout);
+	pid = fork();
+	if (!pid) {
+		keep_only_the_rights_of_the_unit();
+		execl("/omenhubd", "/omenhubd", NULL);
+		_exit(127);
+	}
 	for (int i = 0; i < 2000 && stat("/run/omenhub/omenhub.sock", &st); i++)
 		usleep(1000);
 	return pid;
+}
+
+static struct nlattr *next(struct nlattr *attribute)
+{
+	return (void *)((char *)attribute + NLA_ALIGN(attribute->nla_len));
+}
+
+static struct nlattr *append(struct nlattr *end, int type, const void *value, int length)
+{
+	end->nla_type = type;
+	end->nla_len = NLA_HDRLEN + length;
+	memcpy(end + 1, value, length);
+	return next(end);
+}
+
+/* Sends what was put together behind the header, and returns the lower half of the number that the
+ * answer has under a name, 0 if there is nothing to answer, or -1. */
+static int exchange(int fd, char *buffer, size_t size, struct nlattr *end, int type, int command, int wanted)
+{
+	struct nlmsghdr *head = (void *)buffer;
+	struct genlmsghdr *what = NLMSG_DATA(head);
+	struct nlattr *attribute = (void *)(what + 1);
+	ssize_t length = (char *)end - buffer;
+
+	*what = (struct genlmsghdr) { .cmd = command, .version = 1 };
+	*head = (struct nlmsghdr) { .nlmsg_len = length, .nlmsg_type = type,
+				    .nlmsg_flags = NLM_F_REQUEST | (wanted ? 0 : NLM_F_ACK) };
+	if (send(fd, buffer, length, 0) != length)
+		return -1;
+	length = recv(fd, buffer, size, 0);
+	if (length < (ssize_t)NLMSG_HDRLEN)
+		return -1;
+	if (head->nlmsg_type == NLMSG_ERROR)
+		return ((struct nlmsgerr *)NLMSG_DATA(head))->error ? -1 : 0;
+	for (; (char *)attribute < buffer + length && attribute->nla_len >= NLA_HDRLEN; attribute = next(attribute))
+		if (attribute->nla_type == wanted)
+			return *(__u16 *)(attribute + 1);
+	return -1;
+}
+
+/* Whether a Wi-Fi adapter sleeps between packets, asked of the kernel itself. Tells it to first, if
+ * `state` is not negative. */
+static int power_saving(const char *adapter, int state)
+{
+	static char buffer[8192] __attribute__((aligned(8)));
+	struct nlattr *body = (void *)(buffer + NLMSG_LENGTH(GENL_HDRLEN)), *end;
+	int fd = socket(AF_NETLINK, SOCK_RAW, NETLINK_GENERIC), family, result = 0;
+	__u32 index = if_nametoindex(adapter), wish = state;
+
+	end = append(body, CTRL_ATTR_FAMILY_NAME, "nl80211", 8);
+	family = exchange(fd, buffer, sizeof(buffer), end, GENL_ID_CTRL, CTRL_CMD_GETFAMILY, CTRL_ATTR_FAMILY_ID);
+	if (state >= 0) {
+		end = append(append(body, NL80211_ATTR_IFINDEX, &index, 4), NL80211_ATTR_PS_STATE, &wish, 4);
+		result = exchange(fd, buffer, sizeof(buffer), end, family, NL80211_CMD_SET_POWER_SAVE, 0);
+	}
+	if (!result) {
+		end = append(body, NL80211_ATTR_IFINDEX, &index, 4);
+		result = exchange(fd, buffer, sizeof(buffer), end, family, NL80211_CMD_GET_POWER_SAVE, NL80211_ATTR_PS_STATE);
+	}
+	close(fd);
+	return result;
+}
+
+static void saves_power_within(int milliseconds, int want)
+{
+	int is = power_saving("wlan0", -1);
+
+	for (int i = 0; i < milliseconds / 10 && is != want; i++) {
+		usleep(10000);
+		is = power_saving("wlan0", -1);
+	}
+	check(is == want, "the Wi-Fi adapter %s (%d)", want ? "sleeps between packets" : "stays awake", is);
 }
 
 /* Whether a line stands in the stored settings, which are written a second late. */
@@ -108,6 +242,7 @@ static void write_settings(const char *lines)
 int main(void)
 {
 	char before[64];
+	int has_wifi;
 	pid_t service;
 
 	begin();
@@ -116,13 +251,15 @@ int main(void)
 	mkdir("/var/lib", 0755);
 	check(!load("/wmi.ko") && !load("/laptop.ko") && !load("/test_power.ko"), "the laptop is ready");
 	put(CAPACITY, "60");
+	has_wifi = !access("/mac80211_hwsim.ko", F_OK);
 
 	step("the module arrives while the service runs");
 	service = start_service();
-	does("/omenctl fan 3000 3200");
+	fails("/omenctl fan 3000 3200");
 	reads("fan_control", "(missing)");
 	check(!load("/omenhub.ko"), "omenhub loads");
-	settles_within(2000, "fan_control", "3000 3200");
+	does_within(2000, "/omenctl fan 3000 3200");
+	reads("fan_control", "3000 3200");
 	reads("fan_speed", "3000 3200");
 	does("/omenctl");
 
@@ -181,6 +318,27 @@ int main(void)
 	takes(CAPACITY, "90");
 	settles_within(2000, "charge_mode", "inhibit");
 
+	step("Wi-Fi");
+	if (has_wifi) {
+		check(!load("/rfkill.ko") && !load("/cfg80211.ko") && !load("/libarc4.ko") && !load("/mac80211.ko") &&
+		      !load("/mac80211_hwsim.ko"), "there is an adapter");
+		check(power_saving("wlan0", 1) == 1, "which can sleep between packets");
+		does("/omenctl wifi-saving off");
+		saves_power_within(1000, 0);
+		/* As NetworkManager does with every new connection. */
+		check(power_saving("wlan0", 1) == 1, "somebody else sets it");
+		saves_power_within(3000, 0);
+		does("/omenctl wifi-saving system");
+		saves_power_within(1000, 1);
+		check(!power_saving("wlan0", 0), "and that is left alone");
+		usleep(1500000);
+		saves_power_within(0, 0);
+		does("/omenctl wifi-saving on");
+		saves_power_within(1000, 1);
+	} else {
+		printf("# left out: this kernel has no pretended adapter\n");
+	}
+
 	step("sleep");
 	sleep_for("+2");
 	settles_within(2000, "fan_control", "3100 3200");
@@ -204,9 +362,14 @@ int main(void)
 	write_settings("auto.ac = performance\nauto.battery = eco\n");
 
 	step("and is started again");
+	/* By now the system has connected anew, and set the adapter as it likes. */
+	if (has_wifi)
+		check(!power_saving("wlan0", 0), "the adapter is as the system wants it");
 	service = start_service();
 	settles_within(2000, "fan_control", "3100 3200");
 	settles_within(2000, "charge_mode", "inhibit");
+	if (has_wifi)
+		saves_power_within(1000, 1);
 	does("/omenctl profile performance");
 	settles_within(1000, "cpu_power_limit", "55");
 	reads("gpu_power", "0 0");
@@ -237,6 +400,8 @@ int main(void)
 	reads("fan_control", "firmware");
 	reads("charge_mode", "auto");
 	reads("cpu_power_limit", "0");
+	if (has_wifi)
+		saves_power_within(0, 0);
 	/* hp-wmi does not start with the switches of no profile. */
 	reads("gpu_power", "1 1");
 	finish();
