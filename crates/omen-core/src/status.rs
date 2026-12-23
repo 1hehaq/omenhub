@@ -1,8 +1,8 @@
 use std::fmt::Display;
 use std::str::FromStr;
 
-use crate::Profile;
-use crate::settings::choices;
+use crate::settings::{choices, four_colors};
+use crate::{Profile, Rgb};
 use crate::text::{Writer, pairs, parse_yes_no, yes_no};
 
 choices! {
@@ -99,6 +99,12 @@ pub struct Status {
     pub mux_next: Option<Mux>,
     /// Whether the firmware is holding the battery from charging.
     pub charge_held: Option<bool>,
+    /// How many zones of its own colour the keyboard has: four or one.
+    pub zones: Option<u8>,
+    /// Whether the keyboard is lit.
+    pub lit: Option<bool>,
+    /// The colours of the keyboard while omenhub leaves it alone.
+    pub colors: Option<[Rgb; 4]>,
     /// Something the user should know now.
     pub alert: Option<String>,
 }
@@ -136,6 +142,9 @@ impl Status {
         w.put_some("mux", self.mux);
         w.put_some("mux.next", self.mux_next);
         w.put_some("charge.held", self.charge_held.map(yes_no));
+        w.put_some("light.zones", self.zones);
+        w.put_some("light.lit", self.lit.map(yes_no));
+        w.put_some("light.colors", self.colors.map(|all| all.map(|c| c.to_string()).join(" ")));
         w.put_some("alert", self.alert.as_ref());
         w.finish()
     }
@@ -172,6 +181,9 @@ impl Status {
                 "mux" => s.mux = Some(value.parse()?),
                 "mux.next" => s.mux_next = Some(value.parse()?),
                 "charge.held" => s.charge_held = Some(parse_yes_no(value)?),
+                "light.zones" => s.zones = Some(number(value)?),
+                "light.lit" => s.lit = Some(parse_yes_no(value)?),
+                "light.colors" => s.colors = Some(four_colors(value)?),
                 "alert" => s.alert = Some(value.to_owned()),
                 _ => {
                     if let Some(name) = key.strip_prefix("can.") {
@@ -247,6 +259,9 @@ mod tests {
             mux: Some(Mux::Hybrid),
             mux_next: Some(Mux::Discrete),
             charge_held: Some(false),
+            zones: Some(4),
+            lit: Some(true),
+            colors: Some([Rgb::new(255, 0, 0), Rgb::BLACK, Rgb::WHITE, Rgb::new(1, 2, 3)]),
             alert: Some("The CPU fan stopped".into()),
         };
         let gpu = |gpu| Status { gpu, ..Status::default() };

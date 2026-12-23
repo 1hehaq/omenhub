@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use omen_core::wire::{self, Report, Request};
-use omen_core::{Effect, Gpu, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
+use omen_core::{Effect, Gpu, Lighting, Mux, Profile, Rgb, Settings, Status, Zone, frame, is_animated};
 use omen_hw::{Charge, Machine, Output, Root, outputs};
 use rune::{AppSpec, Cx, El, KeyEvent, PrewarmEffects, Tx, Waker, col, row};
 use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
@@ -314,9 +314,8 @@ impl App {
     /// Lights the drawn keyboard as the real one is lit now. How long until its next frame, if
     /// it moves.
     pub fn animate(&mut self) -> Option<Duration> {
-        let light = self.settings.lighting;
-        if !light.control {
-            // What the firmware shows by itself is not known here.
+        let light = self.light();
+        if !self.status.caps.lighting {
             self.keyboard.show(Default::default(), 0.0);
             return None;
         }
@@ -324,8 +323,8 @@ impl App {
             self.effect = (light.effect, light.speed, Instant::now());
         }
         let colors = frame(&light, self.effect.2.elapsed().as_secs_f64(), self.now.sample.cpu_temp.unwrap_or(0.0));
-        self.keyboard.show(colors, f32::from(light.brightness) / 100.0);
-        (is_animated(light.effect) && light.brightness > 0).then_some(FRAME)
+        self.keyboard.show(colors, f32::from(light.level()) / 100.0);
+        (is_animated(light.effect) && light.level() > 0).then_some(FRAME)
     }
 
     /// Takes in everything that arrived. True if the page has to be built again for it.
@@ -476,6 +475,19 @@ impl App {
         self.ask(Request::Apply(self.settings.clone()));
     }
 
+    /// The keyboard's light, whoever lit it.
+    pub fn light(&self) -> Lighting {
+        self.settings.light_now(&self.status)
+    }
+
+    /// Changes the light. From then on it is omenhub's.
+    pub fn change_light(&mut self, f: impl FnOnce(&mut Lighting)) {
+        let mut light = self.light();
+        f(&mut light);
+        light.control = true;
+        self.change(|settings| settings.lighting = light);
+    }
+
     /// Goes on colouring another zone, from the colour it has.
     pub fn pick_zone(&mut self, zone: Option<Zone>) {
         self.zone = zone;
@@ -485,7 +497,7 @@ impl App {
     /// Lets the colour picker show the colour of its zone, whoever set it. If it does already it is
     /// left alone, because it knows a hue that black and grey have none of.
     fn show_color(&mut self) {
-        let color = pages::zone_color(&self.settings.lighting, self.zone);
+        let color = pages::zone_color(&self.light(), self.zone);
         let color = [color.r, color.g, color.b];
         if self.hsv.to_srgb8() != color {
             self.hsv = Hsv::from_srgb8(color).keep_hue(self.hsv);

@@ -107,15 +107,14 @@ impl Controls {
         self.hp_wmi_drives().map_or(Ok(false), |enable| self.root.write(&enable, "2").map(|()| true))
     }
 
-    pub fn zone_colors(&self) -> Option<[Rgb; 4]> {
-        let colors: Vec<Rgb> =
-            text(&self.module("zone_colors"))?.split(' ').map(|c| c.parse().ok()).collect::<Option<_>>()?;
-        colors.try_into().ok()
+    /// One colour for each zone. Some keyboards have four of them, others a single one.
+    pub fn zone_colors(&self) -> Option<Vec<Rgb>> {
+        text(&self.module("zone_colors"))?.split(' ').map(|c| c.parse().ok()).collect()
     }
 
-    pub fn set_zone_colors(&self, colors: [Rgb; 4]) -> Result<(), String> {
-        let [a, b, c, d] = colors;
-        self.write_module("zone_colors", format_args!("{a} {b} {c} {d}"))
+    pub fn set_zone_colors(&self, colors: &[Rgb]) -> Result<(), String> {
+        let words: Vec<String> = colors.iter().map(Rgb::to_string).collect();
+        self.write_module("zone_colors", words.join(" "))
     }
 
     /// Keyboard brightness, 0 to 100.
@@ -236,7 +235,7 @@ mod tests {
         let c = Controls::new(f.root());
         let all = Caps { profile: true, fans: true, lighting: true, cpu_limit: true, gpu_boost: true, charge: true, mux: true };
         assert_eq!(c.caps(), all);
-        assert_eq!(c.zone_colors(), Some([Rgb::new(0xFF, 0, 0); 4]));
+        assert_eq!(c.zone_colors(), Some(vec![Rgb::new(0xFF, 0, 0); 4]));
         assert_eq!(c.backlight(), Some(100));
         assert_eq!(c.chassis_temps(), Some([34, 39]));
         assert_eq!(c.charging_held(), Some(false));
@@ -262,7 +261,7 @@ mod tests {
         c.fan(FanCommand::Speeds([2000, 6200])).expect("speeds");
         c.fan(FanCommand::Max).expect("max");
         c.fan(FanCommand::Firmware(Profile::Performance)).expect("firmware");
-        c.set_zone_colors([Rgb::BLACK, Rgb::WHITE, Rgb::new(1, 2, 3), Rgb::new(0xAB, 0, 0)]).expect("colours");
+        c.set_zone_colors(&[Rgb::BLACK, Rgb::WHITE, Rgb::new(1, 2, 3), Rgb::new(0xAB, 0, 0)]).expect("colours");
         c.set_backlight(200).expect("backlight");
         c.set_cpu_limit(Some(55)).expect("limit");
         c.set_cpu_limit(None).expect("no limit");

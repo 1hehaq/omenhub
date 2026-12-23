@@ -11,14 +11,22 @@ const FASTEST: Duration = Duration::from_millis(33);
 const SLOWEST: Duration = Duration::from_millis(500);
 const SHARE: u32 = 20;
 
+/// The LED core hands a brightness on a moment after it was written. Until then the keyboard still
+/// shows the old one.
+const SETTLES: Duration = Duration::from_millis(300);
+
 /// How much of a new temperature the heat light takes over, once a second. The CPU's own reading
 /// jumps by ten degrees with every little task.
 const HEAT_FOLLOWS: f32 = 0.25;
 
 #[derive(Debug, Default)]
 pub struct Light {
+    /// How many colours the keyboard takes. With one, it is that of the first zone.
+    zones: usize,
     colors: Option<[Rgb; 4]>,
     brightness: Option<u8>,
+    /// When the brightness was written last.
+    dimmed: Duration,
     /// The effect that is running, and since when.
     running: Option<(Effect, u8)>,
     started: Duration,
@@ -34,6 +42,10 @@ impl Light {
         self.brightness = None;
     }
 
+    pub fn set_zones(&mut self, zones: usize) {
+        self.zones = zones;
+    }
+
     /// Takes in a new CPU temperature. Without one, the last stays.
     pub fn feel(&mut self, temp: Option<f32>) {
         if let Some(temp) = temp {
@@ -42,19 +54,18 @@ impl Light {
         }
     }
 
-    /// The brightness that was written last.
-    pub fn brightness(&self) -> Option<u8> {
-        self.brightness
-    }
-
-    /// Someone else changed the brightness.
-    pub fn note_brightness(&mut self, percent: u8) {
-        self.brightness = Some(percent);
+    /// Whether somebody else must have changed the brightness, given the one the keyboard has.
+    pub fn was_changed(&mut self, now: Duration, shown: u8) -> bool {
+        let changed = self.brightness.is_some_and(|b| b != shown) && now.saturating_sub(self.dimmed) >= SETTLES;
+        if changed {
+            self.brightness = Some(shown);
+        }
+        changed
     }
 
     /// When an animation wants its next frame.
     pub fn due(&self, light: &Lighting) -> Option<Duration> {
-        (is_animated(light.effect) && light.brightness > 0).then_some(self.next)
+        (is_animated(light.effect) && light.level() > 0).then_some(self.next)
     }
 
     /// Writes what differs from what the keyboard shows. `None` between two frames of an
@@ -74,22 +85,23 @@ impl Light {
             self.next = now;
         }
         // Colours first: coming from dark, the old ones would flash.
-        if light.brightness > 0 && (!is_animated(light.effect) || now >= self.next) {
+        if light.level() > 0 && (!is_animated(light.effect) || now >= self.next) {
             let seconds = now.saturating_sub(self.started).as_secs_f64();
             let colors = frame(light, seconds, self.heat.unwrap_or(0.0));
             // Before the write, so a keyboard that refuses is not asked again at once.
             self.next = now + (self.cost * SHARE).clamp(FASTEST, SLOWEST);
             if self.colors != Some(colors) {
                 let before = Instant::now();
-                controls.set_zone_colors(colors)?;
+                controls.set_zone_colors(&colors[..self.zones])?;
                 // Follows a change within a few frames without jumping at every hiccup.
                 self.cost = (self.cost * 3 + before.elapsed()) / 4;
                 self.colors = Some(colors);
             }
         }
-        if self.brightness != Some(light.brightness) {
-            controls.set_backlight(light.brightness)?;
-            self.brightness = Some(light.brightness);
+        if self.brightness != Some(light.level()) {
+            self.dimmed = now;
+            controls.set_backlight(light.level())?;
+            self.brightness = Some(light.level());
         }
         Ok(())
     }
@@ -100,6 +112,6 @@ impl Light {
             return Ok(());
         }
         self.colors = None;
-        controls.set_zone_colors(light.colors)
+        controls.set_zone_colors(&light.colors[..self.zones])
     }
 }

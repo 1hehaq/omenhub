@@ -38,7 +38,9 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | Decision | Why | If it is wrong |
 |---|---|---|
 | The drawn keyboard was put together from photos and reviews | HP publishes no drawing | a key may be drawn in the neighbouring zone until it was checked on the laptop |
-| Giving up the light keeps its colours and effect in the settings, and leaves the keyboard in the plain colours | nobody wants to mix colours twice, and an animation could end in the dark | – |
+| Switching the light off makes the keyboard dark and keeps it so, also after a restart. Colours, effect and brightness stay in the settings | that is what the switch says, and nobody wants to mix colours twice | the firmware would light it again at every start |
+| Until the light is changed for the first time, the keyboard is left alone. The page shows the light it has, and the first change starts from it | installing a program should not change the look of a laptop | – |
+| The light key on the keyboard counts as the switch in the app | the firmware obeys that key by itself and tells nobody, so the service looks once a second while someone watches and twice a minute otherwise | switch and keyboard would disagree |
 
 ## The kernel module
 

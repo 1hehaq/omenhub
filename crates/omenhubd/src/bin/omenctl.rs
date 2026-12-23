@@ -26,6 +26,7 @@ Usage: omenctl [COMMAND]
   gpu profile|base|dynamic|max extra GPU power in the current profile
   light <EFFECT> [COLOUR...]   static, breathing, cycle, wave or temperature; one RRGGBB for the
                                whole keyboard, or four: left, WASD, centre, right
+  light on|off
   light brightness <0-100>
   light speed <1-10>
   light release                leave the keyboard to the firmware again
@@ -73,21 +74,23 @@ fn run(words: &[&str]) -> Result<String, String> {
         _ => {
             let mut service = Service::connect()?;
             let (settings, status) = service.state()?;
-            let changed = change(settings, status.profile, words)?;
+            let changed = change(settings, &status, words)?;
             service.ask(&Request::Apply(changed))
         }
     }
 }
 
 /// The settings after one command.
-fn change(mut settings: Settings, profile: Option<Profile>, words: &[&str]) -> Result<Settings, String> {
+fn change(mut settings: Settings, status: &Status, words: &[&str]) -> Result<Settings, String> {
     let tuning = |s: &mut Settings, change: &dyn Fn(&mut omen_core::Tuning)| {
-        let profile = profile.ok_or("this laptop has no performance profiles")?;
+        let profile = status.profile.ok_or("this laptop has no performance profiles")?;
         change(s.tuning_mut(profile));
         Ok::<(), String>(())
     };
+    // Whoever asks for a colour wants to see it, so everything but "off" also lights the keyboard.
     let light = |s: &mut Settings, change: &dyn Fn(&mut Lighting)| {
-        s.lighting.control = true;
+        s.lighting = s.light_now(status);
+        (s.lighting.control, s.lighting.on) = (true, true);
         change(&mut s.lighting);
     };
     match words {
@@ -107,6 +110,8 @@ fn change(mut settings: Settings, profile: Option<Profile>, words: &[&str]) -> R
             tuning(&mut settings, &|t| t.gpu_boost = boost)?;
         }
         ["light", "release"] => settings.lighting.control = false,
+        ["light", "on"] => light(&mut settings, &|_| ()),
+        ["light", "off"] => light(&mut settings, &|l| l.on = false),
         ["light", "brightness", percent] => {
             let percent = number(percent.trim_end_matches('%'))?;
             light(&mut settings, &|l| l.brightness = percent);
@@ -284,9 +289,14 @@ fn describe(machine: &Machine, sample: &Sample, state: Option<&(Settings, Status
     };
     let speeds = status.fan_rpm.map_or(String::new(), |[cpu, gpu]| format!("CPU {cpu} rpm, GPU {gpu} rpm, "));
     line("Fans", format!("{speeds}{why}"));
-    let light = &settings.lighting;
-    if light.control && status.caps.lighting {
-        line("Keyboard", format!("{}, brightness {} %", light.effect, light.brightness));
+    if status.caps.lighting {
+        let light = settings.light_now(status);
+        let how = match (light.on, light.control) {
+            (false, _) => "dark".into(),
+            (true, false) => "lit by the firmware".into(),
+            (true, true) => format!("{}, brightness {} %", light.effect, light.brightness),
+        };
+        line("Keyboard", how);
     }
     if let Some(battery) = &sample.battery {
         let limit = settings.battery.limit.map(|l| format!("stops at {l} %"));
@@ -362,7 +372,7 @@ mod tests {
 
     fn after(command: &str) -> Result<Settings, String> {
         let words: Vec<&str> = command.split(' ').collect();
-        change(Settings::default(), Some(Profile::Balanced), &words)
+        change(Settings::default(), &Status { profile: Some(Profile::Balanced), ..Status::default() }, &words)
     }
 
     #[test]
@@ -385,14 +395,22 @@ mod tests {
     }
 
     #[test]
-    fn a_light_that_was_let_go_comes_back_as_it_was() {
-        let mut s = after("light wave 20C040").expect("valid");
-        for command in ["light release", "light speed 7"] {
+    fn a_light_goes_off_and_comes_back_as_it_was() {
+        let red = Status { lit: Some(true), colors: Some([Rgb::new(255, 0, 0); 4]), ..Status::default() };
+        let then = |s: Settings, command: &str| {
             let words: Vec<&str> = command.split(' ').collect();
-            s = change(s, None, &words).expect(command);
-            assert!(s.to_text().contains("light.colors = 20C040 20C040 20C040 20C040"), "after {command}: {}", s.to_text());
-        }
-        assert!(s.to_text().contains("light.effect = wave"), "{}", s.to_text());
+            change(s, &red, &words).expect(command).lighting
+        };
+        let with = |lighting| Settings { lighting, ..Settings::default() };
+        let off = then(Settings::default(), "light off");
+        assert!(off.control && !off.on, "also when the firmware lit it");
+        assert_eq!(off.colors, [Rgb::new(255, 0, 0); 4]);
+        let wave = then(with(off), "light wave 20C040");
+        assert!(wave.on, "a new effect is there to be seen");
+        let off = then(with(wave), "light off");
+        assert_eq!(Lighting { on: true, ..off }, wave);
+        assert_eq!(then(with(off), "light on"), wave);
+        assert!(!then(with(off), "light release").control);
     }
 
     #[test]

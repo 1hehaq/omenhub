@@ -51,35 +51,41 @@ pub fn zone_color(light: &Lighting, zone: Option<Zone>) -> Rgb {
 
 fn paint(s: &mut App, color: Rgb) {
     let zone = s.zone;
-    s.change(|settings| {
-        let light = &mut settings.lighting;
-        match zone {
-            Some(zone) => light.colors[zone as usize] = color,
-            None => light.colors = [color; 4],
-        }
+    s.change_light(|light| match zone {
+        Some(zone) => light.colors[zone as usize] = color,
+        None => light.colors = [color; 4],
     });
 }
 
 pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
     let k = look.k;
-    let light = s.settings.lighting;
-    let on = light.control;
+    let light = s.light();
     let able = can(s, s.status.caps.lighting);
+    let on = able && light.on;
+    // A keyboard with one zone has nothing to choose between, and nothing a wave could move across.
+    let zoned = s.status.zones != Some(1);
 
     let switch = Switch::new(on)
         .key("lit")
-        .label("Let omenhub light the keyboard")
+        .label("Light the keyboard")
         .hide_label()
         .disabled(!able)
-        .on_toggle(|s: &mut App| s.change(|settings| settings.lighting.control ^= true))
+        .on_toggle(|s: &mut App| s.change_light(|light| light.on ^= true))
         .build(k);
     let colored = matches!(light.effect, Effect::Static | Effect::Breathing);
-    let outlined = if on && colored { s.zone } else { None };
-    let board = s.keyboard.view((width - 40.0).min(820.0), outlined, |s, zone| s.pick_zone(Some(zone)));
-    let words = match (on, colored) {
-        (true, true) => "Press a key to colour its zone.",
-        (true, false) => "The effect, as it runs on the keyboard.",
-        (false, _) => "The laptop's firmware lights the keyboard by itself.",
+    let outlined = if on && colored && zoned { s.zone } else { None };
+    let board = s.keyboard.view((width - 40.0).min(820.0), outlined, |s, zone| {
+        if s.status.zones != Some(1) {
+            s.pick_zone(Some(zone));
+        }
+    });
+    let words = match (able, on, colored) {
+        (false, ..) if s.status.module && !s.status.caps.lighting => "The firmware knows no colours for this keyboard.",
+        (false, ..) => "Its light cannot be changed at the moment.",
+        (true, false, _) => "It is dark, and stays dark when the laptop starts again.",
+        (true, true, true) if zoned => "Press a key to colour its zone.",
+        (true, true, true) => "All keys have the same colour.",
+        (true, true, false) => "The effect, as it runs on the keyboard.",
     };
     parts.push(
         card(k)
@@ -97,12 +103,15 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
         return;
     }
 
-    let effects = EFFECTS.map(|(effect, title, glyph, about)| {
-        let choice = crate::ui::Choice { key: title, glyph, title, about, chosen: light.effect == effect, enabled: able, ink: k.c.icon_base };
-        choice.build(k, move |s| s.change(|settings| settings.lighting.effect = effect))
-    });
-    let across = if width < 700.0 { 3 } else { 5 };
-    let effects = columns("effects", across, effects.into()).role("radiogroup").label("Effect").focus_group();
+    let effects = EFFECTS.into_iter().filter(|(effect, ..)| zoned || *effect != Effect::Wave);
+    let effects: Vec<El> = effects
+        .map(|(effect, title, glyph, about)| {
+            let choice = crate::ui::Choice { key: title, glyph, title, about, chosen: light.effect == effect, enabled: able, ink: k.c.icon_base };
+            choice.build(k, move |s| s.change_light(|light| light.effect = effect))
+        })
+        .collect();
+    let across = if width < 700.0 { 3 } else { effects.len() };
+    let effects = columns("effects", across, effects).role("radiogroup").label("Effect").focus_group();
     parts.push(section(k, "Effect", None, effects));
 
     let two = width >= 640.0;
@@ -116,7 +125,13 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
     if let Some(color) = s.theme {
         sets.push(set(look, "Desktop theme", [color; 4], light.colors == [color; 4], able));
     }
-    sets.extend(PRESETS.map(|(name, colors)| set(look, name, preset(colors), light.colors == preset(colors), able)));
+    for (name, colors) in PRESETS {
+        let mut colors = preset(colors);
+        if !zoned {
+            colors = [colors[Zone::Centre as usize]; 4];
+        }
+        sets.push(set(look, name, colors, light.colors == colors, able));
+    }
     let sets = row().key("sets").w_full().flex_wrap().gap(8.0).children(sets);
     let ready = col().key("ready").w_full().gap(10.0).child(text("Ready-made").font(CARD_TITLE).color(k.c.text_base)).child(sets);
     let levels = levels(look, &light, able, false).child(ready).grow(1.0).w(0.0).min_w(0.0);
@@ -130,7 +145,11 @@ fn colors(s: &App, look: &Look, able: bool, width: f32) -> El {
     let beside = width >= 392.0;
     let zones = if beside { zones.fit() } else { zones.width(Some(width)) };
     let zones = zones.on_pick(|s: &mut App, i, _| s.pick_zone(ZONES[i].0)).build(k);
-    let (at_the_end, under) = if beside { (Some(zones), None) } else { (None, Some(zones)) };
+    let (at_the_end, under) = match (s.status.zones == Some(1), beside) {
+        (true, _) => (None, None),
+        (false, true) => (Some(zones), None),
+        (false, false) => (None, Some(zones)),
+    };
     let picker = ColorPicker::new(s.hsv)
         .size(width, 168.0)
         .inputs(&s.typed, |s: &mut App| &mut s.typed)
@@ -170,7 +189,7 @@ fn levels(look: &Look, light: &Lighting, able: bool, beside: bool) -> El {
             .value_text(shown.clone())
             .fill()
             .disabled(!able)
-            .on_change(move |s: &mut App, v, _| s.change(|settings| set(&mut settings.lighting, v)))
+            .on_change(move |s: &mut App, v, _| s.change_light(|light| set(light, v)))
             .build(k);
         let head = row()
             .w_full()
@@ -184,8 +203,9 @@ fn levels(look: &Look, light: &Lighting, able: bool, beside: bool) -> El {
         "brightness",
         "Brightness",
         light.brightness.into(),
-        (0.0, 100.0),
-        if light.brightness == 0 { "Off".into() } else { format!("{} %", light.brightness) },
+        // Below that it looks as if it were off, and there is a switch for that.
+        (5.0, 100.0),
+        format!("{} %", light.brightness),
         |l, v| l.brightness = v.round() as u8,
     );
     let mut all = vec![brightness];
@@ -200,7 +220,7 @@ fn levels(look: &Look, light: &Lighting, able: bool, beside: bool) -> El {
             .label("Direction")
             .fit()
             .aria_disabled(!able)
-            .on_pick(|s: &mut App, i, _| s.change(|settings| settings.lighting.reverse = i == 1))
+            .on_pick(|s: &mut App, i, _| s.change_light(|light| light.reverse = i == 1))
             .build(k);
         let head = text("Direction").font(CARD_TITLE).color(k.c.text_base);
         all.push(col().key("direction").gap(8.0).child(head).child(row().child(way)));
@@ -241,6 +261,6 @@ fn set(look: &Look, name: &'static str, colors: [Rgb; 4], chosen: bool, able: bo
         return chip.opacity(0.55);
     }
     chip.cursor(Cursor::Pointer).on_press(move |s: &mut App| {
-        s.change(|settings| settings.lighting.colors = colors);
+        s.change_light(|light| light.colors = colors);
     })
 }

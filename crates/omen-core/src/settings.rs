@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use crate::text::{Writer, pairs, parse_yes_no, yes_no};
-use crate::{Curve, RPM_FLOOR, RPM_TOP, Rgb};
+use crate::{Curve, RPM_FLOOR, RPM_TOP, Rgb, Status};
 
 /// The CPU package limits OMEN Gaming Hub itself sends on board `8BCD`, in watts.
 pub const CPU_LIMIT_WATTS: RangeInclusive<u8> = 30..=60;
@@ -185,13 +185,15 @@ impl Tuning {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lighting {
-    /// Whether the keyboard follows omenhub at all. Until someone sets a colour here, the light
+    /// Whether the keyboard follows omenhub at all. Until someone changes the light here, the one
     /// the firmware remembers is left alone.
     pub control: bool,
+    /// Whether it is lit. The rest is kept for when it is again.
+    pub on: bool,
     pub effect: Effect,
     /// In [`Zone`] order.
     pub colors: [Rgb; 4],
-    /// 0 to 100; 0 switches the backlight off.
+    /// 0 to 100
     pub brightness: u8,
     /// 1 (slowest) to 10.
     pub speed: u8,
@@ -203,12 +205,20 @@ impl Default for Lighting {
     fn default() -> Lighting {
         Lighting {
             control: false,
+            on: true,
             effect: Effect::Static,
             colors: [Rgb::new(0xFF, 0x14, 0x2D); 4],
             brightness: 100,
             speed: 5,
             reverse: false,
         }
+    }
+}
+
+impl Lighting {
+    /// How bright the keyboard is, 0 being dark.
+    pub fn level(&self) -> u8 {
+        if self.on { self.brightness } else { 0 }
     }
 }
 
@@ -255,6 +265,15 @@ impl Settings {
         &mut self.profiles[profile as usize]
     }
 
+    /// The keyboard's light as it is, whoever lit it. A change to it starts from here.
+    pub fn light_now(&self, status: &Status) -> Lighting {
+        if self.lighting.control {
+            return self.lighting;
+        }
+        let colors = status.colors.filter(|c| *c != [Rgb::BLACK; 4]).unwrap_or(self.lighting.colors);
+        Lighting { on: status.lit.unwrap_or(true), colors, ..Lighting::default() }
+    }
+
     /// Reads a document. Keys it does not have keep their defaults and keys it does not know are
     /// skipped, so files survive version changes; a value out of range is an error naming its key.
     pub fn parse(text: &str) -> Result<Settings, String> {
@@ -269,6 +288,7 @@ impl Settings {
             }
             match key {
                 "light.control" => s.lighting.control = parse_yes_no(value).map_err(named)?,
+                "light.on" => s.lighting.on = parse_yes_no(value).map_err(named)?,
                 "light.effect" => s.lighting.effect = value.parse().map_err(named)?,
                 "light.colors" => s.lighting.colors = four_colors(value).map_err(named)?,
                 "light.brightness" => s.lighting.brightness = in_range(value, 0..=100, "%").map_err(named)?,
@@ -297,6 +317,7 @@ impl Settings {
         }
         let l = &self.lighting;
         w.put("light.control", yes_no(l.control));
+        w.put("light.on", yes_no(l.on));
         w.put("light.effect", l.effect);
         w.put("light.colors", l.colors.map(|c| c.to_string()).join(" "));
         w.put("light.brightness", l.brightness);
@@ -326,7 +347,7 @@ fn tuning_key(t: &mut Tuning, key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn four_colors(value: &str) -> Result<[Rgb; 4], String> {
+pub(crate) fn four_colors(value: &str) -> Result<[Rgb; 4], String> {
     let colors: Result<Vec<Rgb>, String> = value.split_whitespace().map(str::parse).collect();
     colors?.try_into().map_err(|c: Vec<Rgb>| format!("{} colours for four zones", c.len()))
 }
@@ -361,6 +382,7 @@ mod tests {
         t.gpu_boost = GpuBoost::Max;
         s.lighting = Lighting {
             control: true,
+            on: false,
             effect: Effect::Wave,
             colors: [Rgb::new(1, 2, 3), Rgb::WHITE, Rgb::BLACK, Rgb::new(9, 8, 7)],
             brightness: 40,
@@ -441,6 +463,22 @@ mod tests {
     fn the_keyboard_is_left_alone_until_asked() {
         let s = Settings::parse("light.effect = wave").expect("valid");
         assert!(!s.lighting.control, "only light.control = yes hands the keyboard over");
+        assert!(s.lighting.on, "files from before there was a switch");
+    }
+
+    #[test]
+    fn the_light_is_what_the_keyboard_shows_until_omenhub_has_it() {
+        let red = [Rgb::new(255, 0, 0); 4];
+        let shown = Status { lit: Some(false), colors: Some(red), ..Status::default() };
+        let mut s = changed();
+        assert_eq!(s.light_now(&shown), s.lighting);
+        s.lighting.control = false;
+        let light = s.light_now(&shown);
+        assert_eq!((light.on, light.colors, light.effect), (false, red, Effect::Static));
+        assert_eq!(light.level(), 0);
+        // A keyboard whose colours are all black is off for good, and looks broken when it is switched on.
+        let black = Status { lit: Some(true), colors: Some([Rgb::BLACK; 4]), ..Status::default() };
+        assert_eq!(s.light_now(&black).colors, s.lighting.colors);
     }
 
     #[test]

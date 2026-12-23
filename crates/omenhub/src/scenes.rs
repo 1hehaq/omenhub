@@ -33,7 +33,7 @@ pub mod sample {
         ("overview-bare", |s| {
             idle(s);
             s.status.module = false;
-            s.status.module_note = Some("The headers of the kernel 7.3.10-5-omarchy are not installed.".into());
+            s.status.module_note = Some("The headers of the kernel 7.3.10 are not installed.".into());
             s.status.caps = Caps { profile: true, mux: true, ..Caps::default() };
         }),
         ("performance", |s| on(s, Page::Performance)),
@@ -43,7 +43,18 @@ pub mod sample {
         ("lighting-wave", moving),
         ("lighting-off", |s| {
             on(s, Page::Lighting);
+            s.settings.lighting.on = false;
+            s.status.lit = Some(false);
+        }),
+        ("lighting-untouched", |s| {
+            on(s, Page::Lighting);
             s.settings.lighting.control = false;
+            s.status.colors = Some(["ffffff", "fa8410", "fafa0f", "ff0000"].map(|c| c.parse().unwrap_or_default()));
+        }),
+        ("lighting-one-zone", |s| {
+            on(s, Page::Lighting);
+            s.settings.lighting.colors = [Rgb::new(0x30, 0x60, 0xff); 4];
+            s.status.zones = Some(1);
         }),
         ("graphics", |s| on(s, Page::Graphics)),
         ("graphics-asking", |s| {
@@ -80,8 +91,8 @@ pub mod sample {
             cpu: "Ryzen 7 7840HS".into(),
             igpu: Some("Radeon 780M".into()),
             gpu: Some("GeForce RTX 4050".into()),
-            kernel: "7.3.10-5-omarchy".into(),
-            os: "Omarchy".into(),
+            kernel: "7.3.10".into(),
+            os: "Linux".into(),
         }
     }
 
@@ -99,6 +110,8 @@ pub mod sample {
             mux: Some(Mux::Hybrid),
             mux_next: Some(Mux::Hybrid),
             charge_held: Some(false),
+            zones: Some(4),
+            lit: Some(true),
             ..Status::default()
         };
         s.settings = Settings::default();

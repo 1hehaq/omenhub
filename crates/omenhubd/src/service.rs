@@ -26,7 +26,7 @@ const FAN_CHECK: Duration = Duration::from_secs(4);
 const CHASSIS_CHECK: Duration = Duration::from_secs(10);
 
 /// The LED core applies a brightness a moment after it was written.
-const BACKLIGHT_SETTLES: Duration = Duration::from_millis(300);
+const BACKLIGHT_SETTLES: Duration = Duration::from_millis(400);
 
 /// `hp-wmi` puts the CPU limit back to the firmware's own when the charger comes or goes. This
 /// is long enough to come after it.
@@ -187,7 +187,7 @@ impl Service {
             self.apply_limits();
         }
         if take_due(&mut self.backlight_check, now) {
-            self.adopt_brightness(now);
+            self.follow_light(now);
         }
         if self.last_tick.is_none_or(|last| now >= last + self.pace(now, watched)) {
             self.tick(now, watched);
@@ -222,6 +222,7 @@ impl Service {
         self.status.mux = self.controls.mux_now();
         self.status.mux_next = self.controls.mux_next();
         self.status.charge_held = self.controls.charging_held();
+        self.see_light();
         if !self.status.caps.fans {
             self.status.fan_state = None;
             self.status.fan_target = None;
@@ -254,6 +255,9 @@ impl Service {
             self.fans_read = Some(now);
         } else if !minds {
             self.status.fan_rpm = None;
+        }
+        if watched || self.settings.lighting.control {
+            self.follow_light(now);
         }
         if watched && due(self.chassis_read, CHASSIS_CHECK) {
             self.status.chassis = self.controls.chassis_temps();
@@ -351,17 +355,34 @@ impl Service {
         self.problems.remove(&Part::Keyboard);
     }
 
-    /// Takes over a brightness someone set with the keyboard's keys or another program.
-    fn adopt_brightness(&mut self, now: Duration) {
-        if !self.settings.lighting.control {
+    /// Finds out what the keyboard shows, and returns how bright it is.
+    fn see_light(&mut self) -> Option<u8> {
+        let colors = self.controls.zone_colors().filter(|c| self.status.caps.lighting && (1..=4).contains(&c.len()));
+        let zones = colors.as_ref().map(Vec::len);
+        self.light.set_zones(zones.unwrap_or(0));
+        self.status.zones = zones.map(|n| n as u8);
+        // A keyboard with one zone has its colour everywhere.
+        let all = colors.map(|c| std::array::from_fn(|i| c[i.min(c.len() - 1)]));
+        self.status.colors = all.filter(|_| !self.settings.lighting.control);
+        let shown = zones.and_then(|_| self.controls.backlight());
+        self.status.lit = shown.map(|percent| percent > 0);
+        shown
+    }
+
+    /// Takes over what somebody else did to the light: a program, or the key on the keyboard,
+    /// which the firmware obeys without telling anyone.
+    fn follow_light(&mut self, now: Duration) {
+        let Some(shown) = self.see_light() else { return };
+        if !self.settings.lighting.control || !self.light.was_changed(now, shown) {
             return;
         }
-        let Some(brightness) = self.controls.backlight() else { return };
-        if self.light.brightness() != Some(brightness) {
-            self.light.note_brightness(brightness);
-            self.settings.lighting.brightness = brightness;
-            self.save_at = Some(now + SAVE_AFTER);
+        let light = &mut self.settings.lighting;
+        // Whoever lights a dark keyboard gets back what was chosen. The rest are other brightnesses.
+        if light.on && shown > 0 {
+            light.brightness = shown;
         }
+        light.on = shown > 0;
+        self.save_at = Some(now + SAVE_AFTER);
     }
 
     /// Remembers what a part of the hardware refuses until it accepts something again.

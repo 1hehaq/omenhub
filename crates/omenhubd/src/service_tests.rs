@@ -557,6 +557,110 @@ fn brightness_keys_change_the_setting() {
 }
 
 #[test]
+fn a_light_that_is_switched_off_is_dark_and_comes_back_as_it_was() {
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Static)));
+    sim.run(5);
+    sim.writes();
+    sim.apply(|s| s.lighting.on = false).expect("applied");
+    assert_eq!(sim.writes(), ["brightness=0"]);
+    sim.run(600);
+    assert_eq!(sim.writes(), Vec::<String>::new());
+    assert_eq!(sim.service.status().lit, Some(false));
+    sim.apply(|s| s.lighting.on = true).expect("applied");
+    assert_eq!(sim.writes(), ["brightness=80"]);
+}
+
+#[test]
+fn a_light_omenhub_never_touched_can_be_switched_off() {
+    let mut sim = Sim::new(&Settings::default());
+    sim.run(30);
+    let shown = sim.service.status();
+    assert_eq!((shown.lit, shown.colors), (Some(true), Some([Rgb::new(255, 0, 0); 4])));
+    let mut light = sim.service.settings().light_now(shown);
+    assert!(light.on && !light.control);
+    (light.control, light.on) = (true, false);
+    sim.apply(|s| s.lighting = light).expect("applied");
+    assert_eq!(sim.writes(), ["brightness=0"], "the colours are nobody's business in the dark");
+    sim.apply(|s| s.lighting.on = true).expect("applied");
+    assert_eq!(sim.writes(), ["zone_colors=FF0000 FF0000 FF0000 FF0000", "brightness=100"], "as it was before");
+}
+
+#[test]
+fn a_light_that_is_off_stays_off_after_a_restart_and_after_sleep() {
+    // The firmware lights the keyboard whenever the laptop starts or wakes up.
+    let mut sim = Sim::new(&with(|s| s.lighting = Lighting { on: false, ..light(Effect::Wave) }));
+    assert_eq!(sim.writes(), ["brightness=0"]);
+    sim.wakeups = 0;
+    sim.run(60);
+    assert_eq!(sim.writes(), Vec::<String>::new());
+    assert!(sim.wakeups < 10, "{} wake-ups for a keyboard that is off", sim.wakeups);
+    sim.f.set(LED, "100");
+    sim.service.woke_up(sim.now, false);
+    assert_eq!(sim.writes(), ["brightness=0"]);
+    assert!(!sim.service.settings().lighting.on);
+}
+
+#[test]
+fn the_light_key_on_the_keyboard_is_followed() {
+    // The firmware obeys that key by itself and tells nobody.
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Cycle)));
+    sim.run(5);
+    sim.f.set(LED, "0");
+    sim.run(30);
+    sim.writes();
+    assert!(!sim.service.settings().lighting.on);
+    assert_eq!(sim.service.settings().lighting.brightness, 80, "for when it comes back");
+    let stored = Settings::parse(&sim.f.get("/state/settings")).expect("stored");
+    assert!(!stored.lighting.on);
+    sim.run(60);
+    assert_eq!(sim.writes(), Vec::<String>::new(), "an effect rests in the dark");
+    sim.f.set(LED, "80");
+    sim.run(30);
+    assert!(sim.service.settings().lighting.on);
+    assert!(sim.writes().len() > 10, "and goes on in the light");
+}
+
+#[test]
+fn the_light_key_brings_back_the_brightness_that_was_chosen() {
+    // The module knows nothing about it yet: it was loaded with a full light and told to go dark.
+    let mut sim = Sim::new(&with(|s| s.lighting = Lighting { on: false, ..light(Effect::Static) }));
+    sim.run(5);
+    sim.writes();
+    sim.f.set(LED, "100");
+    sim.run(30);
+    let light = sim.service.settings().lighting;
+    assert_eq!((light.on, light.brightness), (true, 80));
+    assert_eq!(sim.writes(), ["zone_colors=0A141E 0A141E 0A141E 0A141E", "brightness=80"]);
+}
+
+#[test]
+fn a_brightness_on_its_way_is_not_taken_for_somebody_elses() {
+    // The LED core hands a brightness on a moment after it was written.
+    let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Static)));
+    sim.run(5);
+    sim.watched = true;
+    sim.apply(|s| s.lighting.brightness = 60).expect("applied");
+    sim.f.set(LED, "80");
+    sim.now += Duration::from_millis(100);
+    sim.change(Change::Module);
+    assert_eq!(sim.service.settings().lighting.brightness, 60);
+}
+
+#[test]
+fn a_keyboard_with_one_zone_gets_one_colour() {
+    let f = Fixture::new();
+    f.set("/sys/devices/platform/omenhub/zone_colors", "123456");
+    let mut sim = Sim::on(f, &Settings::default());
+    let shown = sim.service.status();
+    assert_eq!((shown.zones, shown.colors), (Some(1), Some([Rgb::new(0x12, 0x34, 0x56); 4])));
+    sim.apply(|s| s.lighting = light(Effect::Static)).expect("applied");
+    assert_eq!(sim.writes(), ["zone_colors=0A141E", "brightness=80"]);
+    sim.apply(|s| s.lighting.effect = Effect::Wave).expect("applied");
+    sim.run(5);
+    assert!(sim.writes().iter().all(|w| w.len() == "zone_colors=0A141E".len()));
+}
+
+#[test]
 fn a_change_of_something_else_does_not_touch_the_light() {
     let mut sim = Sim::new(&with(|s| s.lighting = light(Effect::Static)));
     sim.run(5);
