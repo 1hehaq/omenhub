@@ -91,6 +91,10 @@ omenhub never sends `0x32`.
   until the next start. So the service puts the profile's own pair back whenever it stops.
 - It looks again when the charger comes or goes. If it finds a combination it does not know then, it says
   `Failed to read current platform profile (-22)` and does nothing.
+- The firmware changes the pair on its own, too. With F.25 it read (1, 0) in Performance on the charger
+  with the graphics chip asleep, and (0, 1) in Eco just after the charger was pulled out, (0, 0) later.
+  What the rule is, is not known. The service sends a pair only when one is chosen, once after the
+  charger came or went, and when it stops, so it never argues with the firmware about it.
 
 ## Keyboard: group `0x20009`
 

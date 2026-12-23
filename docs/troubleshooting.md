@@ -94,8 +94,9 @@ Ctrl+Alt+F3 for a text console, log in, run `omenctl graphics hybrid`, and resta
 
 **`hp_wmi: Failed to read current platform profile (-22)`.** This comes from Linux's own driver for HP
 laptops. When the charger is plugged in or pulled out, it looks up which profile the firmware is in. If
-that is none of the three it knows, it says so and changes nothing. It was seen once, when the charger was
-pulled out in Performance. Choosing a profile puts the firmware back into a state the driver knows.
+that is none of the three it knows, it says so and changes nothing. On the development laptop it came
+when the charger was pulled out in Performance, and again when it was plugged back in. Choosing a profile
+puts the firmware back into a state the driver knows.
 
 ## Reporting a problem
 

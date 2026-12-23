@@ -15,7 +15,7 @@ Results are for the OMEN 16-xd0xxx, board `8BCD`. A step without a result has no
 | 4 | `omenctl light wave`, watch `omenctl` and the desktop for a minute | steady, no stutter | the pointer stutters | |
 | 5 | `omenctl light brightness 30`, then the keyboard's light key twice | dimmer, off, on | | |
 | 6 | `omenctl profile performance`, then `eco`, then `balanced`; then Fn+P | each time the fans change after a while and `omenctl` agrees | | Performance and Eco agree, the rest is open |
-| 6a | in Performance pull out the charger, then `journalctl -k -n 5`. Once more after `sudo systemctl stop omenhubd` | the same both times, see [Messages in the kernel log](troubleshooting.md#messages-in-the-kernel-log) | | with the service running, the message came |
+| 6a | in Performance pull out the charger, then `journalctl -k -n 5`. Once more after `sudo systemctl stop omenhubd` | the same both times, see [Messages in the kernel log](troubleshooting.md#messages-in-the-kernel-log) | | with the service running, the message came, and again when the charger was plugged back in |
 | 7 | `sudo tools/watch-handover.sh` | the script says what the fans did after they were given back | it stops by itself at 80 °C | |
 | 8 | `omenctl fan 3000`, for three minutes | 3000 rpm within 10 seconds, and still after three minutes | the fans stand still | |
 | 9 | `omenctl fan max`, then `omenctl fan auto` | full speed, then slower again within some minutes | | |
