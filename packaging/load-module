@@ -1,0 +1,96 @@
+#!/bin/bash
+# Builds omenhub's kernel module for the running kernel, unless that was done before, and loads
+# it. omenhub-module.service runs this before the omenhub service starts.
+#
+# omenhub works without the module, with less to control. So nothing here fails the start: when
+# something is in the way, it is written to a note that the app shows.
+#
+# A module that brings the laptop down must not do so at every start. Before loading, a mark is
+# put on the disk, and it is taken away once the laptop has run for a minute. If it is still
+# there at the next start, the same module is not loaded for the same kernel again.
+set -o pipefail
+
+source=${OMENHUB_SOURCE:-/usr/src/omenhub}
+state=${STATE_DIRECTORY:-/var/lib/omenhub-module}
+note=${RUNTIME_DIRECTORY:-/run/omenhub-module}/note
+kernels=${OMENHUB_KERNELS:-/usr/lib/modules}
+loaded=${OMENHUB_LOADED:-/sys/module/omenhub}
+proof=${OMENHUB_PROOF:-60}
+
+kernel=$(uname -r)
+headers=$kernels/$kernel/build
+mark=$state/loading
+
+leave_out() {
+  printf '%s\n' "$*" >"$note"
+  echo "Not loaded: $*" >&2
+  systemd-notify --ready
+  exit 0
+}
+
+# Leaves the module at $module, and only a whole one.
+build() {
+  local work result compiler=()
+  grep -qs '^CONFIG_CC_IS_CLANG=y' "$headers/.config" && compiler=(LLVM=1)
+  work=$(mktemp -d) || return
+  cp "$source"/{omenhub.c,Makefile} "$work" &&
+    make -C "$work" KERNEL="$kernel" KDIR="$headers" "${compiler[@]}" &&
+    cp "$work/omenhub.ko" "$module.new"
+  result=$?
+  rm -rf "${work:?}"
+  ((result == 0)) || return "$result"
+  mv "$module.new" "$module"
+}
+
+# Removes the modules of kernels and versions that are gone.
+tidy() {
+  local old
+  for old in "${state:?}"/*.ko; do
+    kernel=${old##*/} kernel=${kernel%-*}
+    [[ $old == *"-$version.ko" && -d $kernels/$kernel ]] || rm -f "$old"
+  done
+}
+
+rm -f "$note"
+version=$(cat "$source"/{omenhub.c,Makefile} | sha256sum) || leave_out "Its source is missing from $source."
+version=${version:0:16}
+name=$kernel-$version
+module=$state/$name.ko
+
+if [[ $(cat "$mark" 2>/dev/null) == "$name" ]]; then
+  leave_out "The laptop went down within a minute after loading it the last time." \
+    "To try again, delete $mark and restart."
+fi
+
+if [[ ! -s $module ]]; then
+  [[ -e $headers/Makefile ]] || leave_out "The headers of the kernel $kernel are not installed."
+  build &>"$state/build.log" ||
+    leave_out "It could not be built for the kernel $kernel. $state/build.log says why."
+  (tidy)
+fi
+
+if [[ -d $loaded ]]; then
+  if [[ $(cat "$loaded/srcversion" 2>/dev/null) == "$(modinfo -F srcversion "$module")" ]]; then
+    systemd-notify --ready
+    exit 0
+  fi
+  rmmod omenhub || leave_out "An older version is in use and cannot be replaced before a restart."
+fi
+
+echo "$name" >"$mark" && sync "$mark" "$state"
+trap 'rm -f "$mark"; exit 0' TERM INT
+modprobe -q wmi
+if ! why=$(insmod "$module" 2>&1); then
+  rm -f "$mark"
+  case $why in
+    *"No such device"*) leave_out "This laptop's mainboard is not one it knows." ;;
+    *"Key was rejected"* | *"not permitted"*) leave_out "Secure Boot only lets signed modules in, and this one is not signed." ;;
+    *) leave_out "The kernel refused it: ${why##*: }." ;;
+  esac
+fi
+systemd-notify --ready
+echo "Loaded for the kernel $kernel."
+
+sleep "$proof" &
+wait $!
+rm -f "$mark"

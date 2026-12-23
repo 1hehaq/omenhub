@@ -1,0 +1,42 @@
+# Builds the package from this checkout: cd packaging && makepkg -si
+pkgname=omenhub
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Control panel for HP OMEN 16 laptops: fans, lighting, power, graphics"
+arch=(x86_64)
+license=(MIT GPL-2.0-only)
+depends=(fontconfig gcc-libs glibc libxkbcommon systemd vulkan-icd-loader wayland)
+makedepends=(cargo)
+optdepends=(
+  'gcc: build the kernel module, which most controls need'
+  'make: build the kernel module, which most controls need'
+  'linux-headers: build the kernel module for the linux kernel'
+  'linux-omarchy-headers: build the kernel module for the linux-omarchy kernel'
+  'nvidia-utils: temperature, load and power of the NVIDIA chip'
+)
+install=omenhub.install
+# The programs are built without debug symbols, so there is nothing to split off.
+options=(!debug)
+
+_top() { cd "$startdir/.."; }
+
+prepare() {
+  _top
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  _top
+  cargo build --release --locked --offline
+}
+
+check() {
+  _top
+  cargo test --workspace --locked --offline
+  packaging/test-load-module
+}
+
+package() {
+  _top
+  make DESTDIR="$pkgdir" install
+}

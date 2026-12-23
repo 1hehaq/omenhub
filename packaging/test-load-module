@@ -1,0 +1,136 @@
+#!/bin/bash
+# Runs load-module with the commands that touch the system replaced by recorders. Changes nothing
+# outside a temporary directory.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+top=$(mktemp -d)
+trap 'rm -rf "${top:?}"' EXIT
+failed=0
+
+# ---- a laptop to run it on ----
+
+fresh() {
+  rm -rf "${top:?}"/*
+  mkdir -p "$top"/{bin,source,state,run,kernels/6.1-test/build}
+  echo "a module" >"$top/source/omenhub.c"
+  echo "a makefile" >"$top/source/Makefile"
+  touch "$top/kernels/6.1-test/build/Makefile"
+  stand_in uname 'echo 6.1-test'
+  stand_in make 'while (($#)); do [[ $1 == -C ]] && cp "$2/omenhub.c" "$2/omenhub.ko"; shift; done'
+  stand_in modinfo 'cat "${!#}"'
+  stand_in insmod 'mkdir "$OMENHUB_LOADED"; cp "$1" "$OMENHUB_LOADED/srcversion"'
+  stand_in rmmod 'rm -r "${OMENHUB_LOADED:?}"'
+  stand_in modprobe ''
+  stand_in sync ''
+  stand_in systemd-notify ''
+}
+
+# stand_in <name> <script>: replaces a command, and writes down when it is called
+stand_in() {
+  printf '#!/bin/bash\necho "%s $*" >>"%s/calls"\n%s\n' "$1" "$top" "$2" >"$top/bin/$1"
+  chmod +x "$top/bin/$1"
+}
+
+# run [seconds of proof]: takes the place of the shell it runs in, so call it in one of its own
+run() {
+  : >"$top/calls"
+  exec env PATH="$top/bin:$PATH" OMENHUB_SOURCE="$top/source" OMENHUB_KERNELS="$top/kernels" \
+    OMENHUB_LOADED="$top/loaded" OMENHUB_PROOF="${1:-0}" STATE_DIRECTORY="$top/state" \
+    RUNTIME_DIRECTORY="$top/run" "$here/load-module" &>"$top/output"
+}
+restart() {
+  rm -rf "${top:?}/loaded"
+  (run)
+}
+
+called() { grep -q "^$1" "$top/calls"; }
+notes() { grep -qs "$1" "$top/run/note"; }
+not() { ! "$@"; }
+is() {
+  local what=$1
+  shift
+  if "$@"; then
+    echo "ok: $what"
+  else
+    echo "FAILED: $what"
+    sed 's/^/    /' "$top/output"
+    failed=1
+  fi
+}
+
+# ---- what it must do ----
+
+fresh
+is "it always succeeds" restart
+is "a new kernel gets its module built and loaded" called insmod
+is "the unit is told" called systemd-notify
+is "the mark is gone after the proof" not test -e "$top/state/loading"
+is "all is well, so there is no note" not test -e "$top/run/note"
+
+(run)
+is "a loaded module of this version is left alone" not called insmod
+restart
+is "a module that was built is not built again" not called make
+is "but it is loaded" called insmod
+
+mkdir -p "$top/kernels/6.2-test/build"
+touch "$top/kernels/6.2-test/build/Makefile"
+stand_in uname 'echo 6.2-test'
+restart
+is "a second kernel gets its own" called make
+is "next to that of the first" test "$(find "$top/state" -name '6.[12]-test-*.ko' | wc -l)" = 2
+stand_in uname 'echo 6.1-test'
+restart
+is "so that changing between them builds nothing" not called make
+
+touch "$top/state/5.9-gone-0123456789abcdef.ko"
+echo "a better module" >"$top/source/omenhub.c"
+(run)
+is "another version is built" called make
+is "and takes the place of the loaded one" called rmmod
+is "nothing old is kept" test "$(cd "$top/state" && ls -- *.ko | sed 's/-[0-9a-f]*.ko//')" = 6.1-test
+
+fresh
+run 30 &
+for _ in {1..50}; do called systemd-notify && break || sleep 0.05; done
+is "the mark is there while it proves itself" test -s "$top/state/loading"
+mark=$(cat "$top/state/loading")
+kill -TERM $! && wait $!
+is "switching off in time is no crash" not test -e "$top/state/loading"
+
+echo "$mark" >"$top/state/loading"
+restart
+is "after a crash it is left out" not called insmod
+is "and the note says how to go on" notes "delete $top/state/loading"
+echo "a repaired module" >"$top/source/omenhub.c"
+restart
+is "a new version gets a new chance" called insmod
+is "and the old note is gone" not test -e "$top/run/note"
+
+fresh
+rm "$top/kernels/6.1-test/build/Makefile"
+is "missing headers do not fail the start" restart
+is "but are noted" notes "headers of the kernel 6.1-test"
+
+fresh
+rm "$top/source/omenhub.c"
+is "a missing source does not fail the start" restart
+is "but is noted" notes "source is missing"
+
+fresh
+stand_in make 'echo "error: no"; exit 2'
+is "a failed build does not fail the start" restart
+is "but is noted" notes "could not be built"
+is "with a log" grep -q "error: no" "$top/state/build.log"
+is "and nothing is loaded" not called insmod
+
+fresh
+stand_in insmod 'echo "insmod: ERROR: could not insert module x: Key was rejected by service" >&2; exit 1'
+restart
+is "Secure Boot is recognised" notes "Secure Boot"
+is "a refusal is not a crash" not test -e "$top/state/loading"
+stand_in insmod 'echo "insmod: ERROR: could not insert module x: No such device" >&2; exit 1'
+restart
+is "so is another mainboard" notes "mainboard"
+
+exit $failed

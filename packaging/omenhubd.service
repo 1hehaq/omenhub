@@ -1,0 +1,47 @@
+[Unit]
+Description=Fans, lighting and power of HP OMEN laptops (omenhub)
+Documentation=file:///usr/share/doc/omenhub/README.md
+# Start the laptop with omenhub=off on the kernel command line to leave everything out.
+ConditionKernelCommandLine=!omenhub=off
+Wants=omenhub-module.service
+After=omenhub-module.service
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/omenhubd
+# Runs however the service ended, a crash included: the firmware gets the fans back.
+ExecStopPost=/usr/bin/omenhubd --release
+WatchdogSec=60
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=20
+RuntimeDirectory=omenhub
+StateDirectory=omenhub
+UMask=0077
+
+# The service writes to /sys, listens to the kernel, and reads the graphics chip from a process
+# of its own that has given up being root. Everything else is closed.
+CapabilityBoundingSet=CAP_CHOWN CAP_KILL CAP_SETGID CAP_SETUID
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

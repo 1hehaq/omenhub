@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=omenhub
+GenericName=Laptop Control Panel
+Comment=Fans, lighting, power and graphics of HP OMEN laptops
+Exec=omenhub
+Icon=omenhub
+Terminal=false
+Categories=System;Monitor;
+Keywords=OMEN;HP;fan;RGB;keyboard;performance;battery;temperature;
+StartupNotify=true
+StartupWMClass=omenhub

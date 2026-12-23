@@ -1,0 +1,36 @@
+[Unit]
+Description=Kernel module of omenhub
+Documentation=file:///usr/share/doc/omenhub/troubleshooting.md
+# Start the laptop with omenhub=off on the kernel command line to leave everything out.
+ConditionKernelCommandLine=!omenhub=off
+Before=omenhubd.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/usr/lib/omenhub/load-module
+RemainAfterExit=yes
+StateDirectory=omenhub-module
+RuntimeDirectory=omenhub-module
+# The module is built once for each kernel, which takes a few seconds.
+TimeoutStartSec=5min
+Nice=10
+
+# It compiles one file and loads the result. Everything else is closed.
+CapabilityBoundingSet=CAP_SYS_MODULE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @module
+SystemCallErrorNumber=EPERM
