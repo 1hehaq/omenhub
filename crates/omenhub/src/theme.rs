@@ -29,7 +29,9 @@ impl Look {
         static LOOKS: [OnceLock<Look>; 2] = [const { OnceLock::new() }; 2];
         LOOKS[usize::from(dark)].get_or_init(|| {
             let [cpu, gpu, third] = if dark { DARK } else { LIGHT }.map(|c| hex(c).unwrap_or(Color::WHITE));
-            Look { k: rune_theme_opencode::kit(dark), cpu, gpu, third, omen: rune_theme_opencode::brand(dark) }
+            // Segments as wide as their words, where equal ones would cut the longest off.
+            let k = Kit { segments_fit_labels: true, ..rune_theme_opencode::kit(dark).clone() };
+            Look { k: Box::leak(Box::new(k)), cpu, gpu, third, omen: rune_theme_opencode::brand(dark) }
         })
     }
 

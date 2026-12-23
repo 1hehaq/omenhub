@@ -55,10 +55,7 @@ fn hooks(s: &App, look: &Look) -> El {
             .disabled(state.is_none())
             .on_toggle(move |s: &mut App| {
                 let on = s.hooks[hook as usize] != Some(true);
-                if let Err(why) = desktop::set(hook, on) {
-                    s.trouble = Some(why);
-                }
-                s.hooks = desktop::hooks();
+                s.set_hook(hook, on);
             })
             .build(k);
         setting(k, title, title, if state.is_none() { elsewhere } else { about }, switch)

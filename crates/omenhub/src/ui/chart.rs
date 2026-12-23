@@ -234,7 +234,21 @@ const HEIGHT: f32 = 152.0;
 const GUTTER: f32 = 36.0;
 /// Room for the marker at the newest value.
 const INSET: f32 = 6.0;
-const TIP_W: f32 = 168.0;
+const PAD_X: f32 = 18.0;
+/// The box with the numbers at the pointer. They change without a new layout, so it has to be wide
+/// enough for the longest from the start.
+const TIP_W: f32 = 188.0;
+/// How far it keeps from the pointer, and from the edge of the card.
+const TIP_AWAY: f32 = 14.0;
+const TIP_EDGE: f32 = 4.0;
+/// The least width of a chart's card: the box finds room there wherever the pointer is.
+pub const LEAST_W: f32 = 2.0 * (TIP_W + TIP_AWAY + TIP_EDGE);
+
+/// Where the box begins for a pointer at `x` of a plot this wide: beside it, never off the card.
+fn beside(x: f32, width: f32) -> f32 {
+    let right = x + TIP_AWAY;
+    if right + TIP_W <= width + INSET + PAD_X - TIP_EDGE { right } else { x - TIP_AWAY - TIP_W }
+}
 
 impl Chart {
     pub fn all(history: &Rc<RefCell<History>>) -> [Chart; PLOTS.len()] {
@@ -318,9 +332,7 @@ impl Chart {
                 });
             }
             let width = self.shown.width.get();
-            let x = share * width;
-            let left = if x < width / 2.0 { x + 14.0 } else { x - 14.0 - TIP_W };
-            self.tip.at.set([left, 8.0]);
+            self.tip.at.set([beside(share * width, width), 8.0]);
         }
         self.tip.shown.set(if share.is_some() { 1.0 } else { 0.0 });
         if was != share {
@@ -438,7 +450,7 @@ pub fn chart(s: &App, look: &'static Look, id: ChartId, end: Option<El>) -> El {
         .shrink()
         .w(0.0)
         .min_w(0.0)
-        .px(18.0)
+        .px(PAD_X)
         .pt(16.0)
         .pb(14.0)
         .gap(14.0)
@@ -474,7 +486,7 @@ fn tip(k: &Kit, look: &Look, chart: &Chart) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(el().size(10.0, 2.0).radius(1.0).fill(line.ink.color(look)))
-                .child(text(line.name).font(k.ty.small).color(k.c.text_muted).grow(1.0))
+                .child(text(line.name).font(k.ty.small).color(k.c.text_muted).grow(1.0).truncate())
                 .child(number.w(64.0).align(Align::End)),
         );
     }

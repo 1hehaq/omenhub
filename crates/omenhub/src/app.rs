@@ -1,6 +1,7 @@
 //! The window and its state.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -12,17 +13,18 @@ use omen_core::{Effect, Gpu, Mux, Profile, Rgb, Settings, Status, Zone, frame, i
 use omen_hw::{Charge, Machine, Output, Root, outputs};
 use rune::{AppSpec, Cx, El, KeyEvent, PrewarmEffects, Tx, Waker, col, row};
 use rune_kit::shell::{PaneState, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{ColorInputState, ControlSize, Hsv, Kit};
+use rune_kit::{ColorInputState, ControlSize, Hsv, Kit, SelectState};
 use rune_theme_opencode::icons as ic;
 
+use crate::desktop::Hook;
 use crate::feed::{Feed, Reading};
 use crate::history::{History, Series};
+use crate::hypr::Monitor;
 use crate::link::{Absence, Link, News, Outbox};
 use crate::now::{Now, Readouts};
 use crate::prefs::Prefs;
 use crate::theme::{Heat, Look, PAGE_TITLE};
 use crate::ui::chart::Chart;
-use crate::hypr::Monitor;
 use crate::ui::cores::Cores;
 use crate::ui::curve::Editor;
 use crate::ui::keyboard::Keyboard;
@@ -34,6 +36,8 @@ use crate::{desktop, hypr, icons, pages};
 pub const SIDEBAR: (f32, f32, f32) = (232.0, 180.0, 340.0);
 pub const SIZE: (f32, f32) = (1180.0, 780.0);
 pub const MIN_SIZE: (f32, f32) = (880.0, 600.0);
+/// The least a page gets: what the usual sidebar leaves of the smallest window.
+const PANEL_MIN: f32 = MIN_SIZE.0 - SIDEBAR.0 - FRAME_INSET;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -153,6 +157,8 @@ pub struct App {
     pub at_boot: Option<bool>,
     /// The wiring the user is being asked about.
     pub asking: Option<Mux>,
+    /// Whether the menus of this page are open, by their keys. See `pages::menu`.
+    pub menus: BTreeMap<String, SelectState>,
     /// Something started by a button is still running.
     pub busy: bool,
     pub service: Service,
@@ -162,7 +168,7 @@ pub struct App {
     pub settings: Settings,
     /// Why the last request was refused, until it is dismissed.
     pub trouble: Option<String>,
-    /// Shows a scene, and so neither reads the machine nor talks to the service.
+    /// Shows a scene, and so neither reads the machine nor changes anything on it.
     pub staged: bool,
     outline: Outline,
     /// A hand is on a control, so its value here is newer than the service's.
@@ -210,6 +216,7 @@ impl App {
             hooks: [None; 2],
             at_boot: None,
             asking: None,
+            menus: BTreeMap::new(),
             busy: false,
             service: Service::default(),
             told: false,
@@ -256,6 +263,7 @@ impl App {
     /// Opens a page.
     pub fn open(&mut self, page: Page) {
         self.page = page;
+        self.menus.clear();
         self.look_around();
     }
 
@@ -275,10 +283,25 @@ impl App {
         }
     }
 
+    /// Adds what omenhub can put into the desktop's own settings, or takes it out.
+    pub fn set_hook(&mut self, hook: Hook, on: bool) {
+        if self.staged {
+            self.hooks[hook as usize] = Some(on);
+            return;
+        }
+        if let Err(why) = desktop::set(hook, on) {
+            self.trouble = Some(why);
+        }
+        self.hooks = desktop::hooks();
+    }
+
     /// Does something slow without holding up the window. What goes wrong is shown.
     pub fn run(&mut self, job: impl FnOnce() -> Result<(), String> + Send + 'static) {
-        let (done, wake) = (self.jobs.0.clone(), self.wake.clone());
         self.busy = true;
+        if self.staged {
+            return;
+        }
+        let (done, wake) = (self.jobs.0.clone(), self.wake.clone());
         thread::spawn(move || {
             // Nobody listens any more once the window is gone.
             let _ = done.send(job());
@@ -493,7 +516,9 @@ impl App {
 
     pub fn change_prefs(&mut self, f: impl FnOnce(&mut Prefs)) {
         f(&mut self.prefs);
-        self.prefs.save();
+        if !self.staged {
+            self.prefs.save();
+        }
         self.refresh();
     }
 
@@ -558,9 +583,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.foreground(k.c.text_base);
     cx.focus_ring(2.0, 2.0, k.c.border_focus);
     cx.help_look(rune_kit::TooltipStyle::from_kit(k, rune_kit::TooltipAppearance::Compact).help_look());
+    let across = cx.window_width();
+    let pane = fitted(s.sidebar, across);
     // The open sidebar takes the place of the frame on its side.
-    let start = if s.sidebar.is_open() { s.sidebar.width() } else { FRAME_INSET };
-    let panel = cx.window_width() - start - FRAME_INSET;
+    let start = if pane.is_open() { pane.width() } else { FRAME_INSET };
+    let panel = across - start - FRAME_INSET;
 
     let mut overlays = Vec::new();
     let page = pages::view(s, look, panel, &mut overlays);
@@ -568,7 +595,15 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let toolbar = Toolbar::new().leading(title).label(s.page.title()).trailing(pages::toolbar(s, look, panel));
     let toggle = SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header();
     let window = SplitView::new(page)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
+        .sidebar(
+            &pane,
+            move |s: &mut App| {
+                // A hand on its edge takes hold of what is shown.
+                s.sidebar = fitted(s.sidebar, across);
+                &mut s.sidebar
+            },
+            sidebar(s, k),
+        )
         .on_sidebar_width_change(|s: &mut App, width| s.change_prefs(|p| p.sidebar = width))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
@@ -579,6 +614,12 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
     rune_kit::root(window, overlays)
+}
+
+/// The sidebar in a window this wide: it gives way before the page gets too narrow for what is on it.
+fn fitted(pane: PaneState, across: f32) -> PaneState {
+    let most = (across - PANEL_MIN - FRAME_INSET).clamp(SIDEBAR.1, SIDEBAR.2);
+    pane.range(SIDEBAR.1, most).with_width(pane.width())
 }
 
 fn sidebar(s: &App, k: &Kit) -> El {
@@ -640,6 +681,27 @@ mod tests {
     fn picked(s: &App) -> Rgb {
         let [r, g, b] = s.hsv.to_srgb8();
         Rgb::new(r, g, b)
+    }
+
+    /// Tests and pictures press buttons too, on machines that are none of their business.
+    #[test]
+    fn a_window_that_shows_a_scene_changes_nothing_outside_itself() {
+        let mut s = served(Settings::default());
+        s.staged = true;
+        let outside = || (crate::prefs::path().map(std::fs::read), desktop::hooks());
+        let before = format!("{:?}", outside());
+
+        s.change_prefs(|p| p.sidebar = 333.0);
+        assert_eq!(s.prefs.sidebar, 333.0);
+        s.hooks = [Some(false); 2];
+        s.set_hook(Hook::Theme, true);
+        s.set_hook(Hook::OmenKey, true);
+        assert_eq!(s.hooks, [Some(true); 2], "the switches themselves move");
+        assert_eq!(format!("{:?}", outside()), before);
+
+        s.run(|| Err("It ran.".into()));
+        assert!(s.busy);
+        assert!(s.jobs.1.recv_timeout(Duration::from_millis(100)).is_err());
     }
 
     #[test]

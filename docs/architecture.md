@@ -103,7 +103,8 @@ start. If it cannot be loaded, everything else works, and the window says why it
 | What | How | |
 |---|---|---|
 | Rules, settings, messages, sensors | against copied files and a simulated clock | `cargo test --workspace` |
-| The window | the same, and pictures of every page in both themes | `cargo run -p omenhub --features pictures -- --snap page.png --scene cooling` |
+| The window, worked by hand | `hands.rs` presses every control of every page and checks that all words fit, at every width | `cargo test -p omenhub` |
+| How the window looks | pictures of every page in both themes | `cargo run -p omenhub --features pictures -- --snap page.png --scene cooling` |
 | The module and the service together | in a virtual machine with this kernel and a copy of the firmware's behaviour, including its faults | `make -C kernel test` |
 | The module's loader | with the system's commands replaced | `packaging/test-load-module` |
 | The laptop | by hand, in rising order of risk | [hardware-checklist.md](hardware-checklist.md) |

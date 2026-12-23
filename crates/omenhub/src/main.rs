@@ -4,6 +4,8 @@ mod app;
 mod desktop;
 mod feed;
 mod gpu;
+#[cfg(test)]
+mod hands;
 mod history;
 mod hypr;
 mod icons;

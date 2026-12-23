@@ -3,10 +3,10 @@
 use omen_core::{CHARGE_LIMIT, Profile};
 use omen_hw::Charge;
 use rune::{Align, El, col, row, text};
-use rune_kit::{Select, Slider, Switch};
+use rune_kit::{Slider, Switch};
 
 use super::overview::{FACE, RING, figure};
-use super::{PROFILES, can, fact, history, metered, numbered, profile_name, worded};
+use super::{PROFILES, can, fact, history, menu, metered, numbered, profile_name, worded};
 use crate::app::App;
 use crate::icons;
 use crate::now::{Level, UNKNOWN, Value};
@@ -137,8 +137,8 @@ fn automation(s: &App, look: &Look, overlays: &mut Vec<El>) -> El {
     let k = look.k;
     let options = [LEAVE, "Eco", "Balanced", "Performance"];
     let able = can(s, s.status.caps.profile);
-    let mut choice = |key: &'static str, name: &'static str, now: Option<Profile>, set: fn(&mut App, Option<Profile>)| {
-        Select::new(key, &options)
+    let mut choice = |key: &str, name: &str, now: Option<Profile>, set: fn(&mut App, Option<Profile>)| {
+        menu(s, key, &options)
             .label(name)
             .current(Some(now.map_or(LEAVE, profile_name)))
             .disabled(!able)

@@ -54,7 +54,7 @@ pub fn view(s: &App, look: &Look, width: f32) -> El {
     let state = match s.now.gpu {
         Gpu::Awake(_) => "Awake",
         Gpu::Idle => "Idle, about to sleep",
-        Gpu::Asleep => "Asleep, wakes on demand",
+        Gpu::Asleep => "Asleep until needed",
         Gpu::Absent => "Not available",
     };
     let mut nodes = vec![
@@ -106,12 +106,14 @@ fn boxed(look: &Look, node: Node, width: f32) -> El {
     let k = look.k;
     let glyph = icon(node.glyph, 16.0).color(node.ink);
     let glyph = if width < NARROW { glyph } else { row().size(32.0, 32.0).center().radius(k.radius.md).fill(node.ink.alpha(0.14)).child(glyph) };
+    // The number says more than the family.
+    let name = if width < NARROW { node.name.trim_start_matches("GeForce ") } else { &node.name };
     let words = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .gap(2.0)
-        .child(text(node.name).font(CARD_TITLE).color(k.c.text_base).truncate())
+        .child(text(name).font(CARD_TITLE).color(k.c.text_base).truncate())
         .child(text(node.about).font(k.ty.small).color(k.c.text_muted).truncate());
     row()
         .absolute(node.at[0], node.at[1])

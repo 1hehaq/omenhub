@@ -21,7 +21,8 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
     parts.push(columns("cards", across, vec![processor(s, look), graphics(s, look), fans(s, look), battery(s, look)]));
 
     parts.push(history(s, look, width, &[ChartId::Temperature, ChartId::Power]));
-    parts.push(columns("tiles", 3, vec![memory(s, look), disk(s, look), network(s, look)]));
+    let across = if width < 780.0 { 1 } else { 3 };
+    parts.push(columns("tiles", across, vec![memory(s, look), disk(s, look), network(s, look)]));
 }
 
 /// A card with something round on top and rows of numbers under it.

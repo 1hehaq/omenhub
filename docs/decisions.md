@@ -26,6 +26,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 |---|---|---|
 | The processor's power is read from the AMD graphics driver | on this chip it is the power of the whole package, and anybody may read it | the number includes the graphics part of the processor |
 | When the service ends, the two graphics switches go back to what the profile wants | `hp-wmi` offers no profiles after a start that finds any other combination | two needless calls |
+| The profile you chose for a power source is set once more if something else changes it within five seconds | Omarchy remembers a profile for each power source, too, and sets its own about a second after the charger came or went | whoever presses Fn+P in those five seconds has to press it twice |
 | The battery's switch stays on "do not charge" only when the laptop is switched off with a limit set | a stopped service would otherwise leave charging off | after a crash the battery may charge past the limit |
 | The first power reading of the NVIDIA chip after it wakes is left out if it is above 1.5 times its limit | it says 588 W, also in `nvidia-smi` | a real peak above 165 W is missing for a second |
 | NVIDIA's library is asked by a small process without rights | inside the service it took 27 MB, and a hang would have stopped the fan control | one process start each time the chip wakes |
@@ -64,7 +65,11 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 | *Start service* starts it now. Starting it with the laptop is a switch of its own | nobody should get it at every start without having asked | one click more |
 | The title of a page stands in the bar at the top, and Ctrl+B closes the sidebar | OpenCode Desktop does it this way | – |
 | The line of the heat rule in the curve editor comes from the same numbers the service uses | the picture must not promise something else | – |
-| The curve editor is tested through its functions, and by hand with a real pointer on an invisible desktop | there is no pointer in the automatic tests | a wrong grip area would be seen, not tested |
+| The tests press every control of every page and measure every word, in windows from 880 to 1720 points wide | the first evening on the laptop brought up two menus that never opened and numbers that ran out of their box | whether a page looks right is still for eyes to judge |
+| A window that shows a scene saves nothing and starts nothing | the tests and pictures press buttons that would otherwise change your settings | – |
+| In a narrow window the sidebar gives way, whatever width it was dragged to | every page is laid out for a least width | – |
+| Refresh rates that have no room side by side come as a menu | some screens have a dozen | – |
+| Dragging a curve is tested through its functions, and by hand with a real pointer on an invisible desktop | the shape of a drag is hard to judge from numbers | a wrong grip area would be seen, not tested |
 | Hyprland is asked in its text form, not in JSON | one small parser instead of a library | if the text changes, the Display page loses its rates |
 | A refresh rate is set through Omarchy's own tool, or else through Hyprland, and then read back | Omarchy keeps it after a restart | without Omarchy it lasts until you log out |
 | No page for the network booster and the "optimizer" of OMEN Gaming Hub | they manage Windows programs, not the laptop | two pages less |
@@ -75,6 +80,7 @@ parts work is in [architecture.md](architecture.md); this page is for whoever wa
 |---|---|---|
 | The package does not name the home folder it was built in. A plain `cargo build` does | only packages are passed on | a program copied by hand still has it |
 | The package tests what touches the laptop. The window's tests are in `make check` | they would need everything compiled a second time | a broken window would be found later |
+| Rune is optimised a little for the tests, too | they take 6 seconds instead of 30 | the first build of the tests takes some minutes |
 | The code is laid out by hand, there is no `rustfmt.toml` | wide lines, short functions | `cargo fmt` rewrites everything, so do not run it |
 
 ## Known gaps

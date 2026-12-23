@@ -119,7 +119,8 @@ fn pick<T>(slot: &mut T, all: impl IntoIterator<Item = T>, f: impl FnMut(&T) -> 
     }
 }
 
-fn path() -> Option<PathBuf> {
+/// Where they are kept.
+pub fn path() -> Option<PathBuf> {
     let absolute = |v: &str| std::env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute());
     let config = absolute("XDG_CONFIG_HOME").or_else(|| Some(absolute("HOME")?.join(".config")))?;
     Some(config.join("omenhub/app.conf"))

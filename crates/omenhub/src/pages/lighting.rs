@@ -125,12 +125,12 @@ pub fn view(s: &App, look: &'static Look, width: f32, parts: &mut Vec<El>) {
 
 fn colors(s: &App, look: &Look, able: bool, width: f32) -> El {
     let k = look.k;
-    let zones = SegmentedControl::new(&ZONES.map(|z| z.1), ZONES.iter().position(|z| z.0 == s.zone))
-        .key("zones")
-        .label("Zone")
-        .fit()
-        .on_pick(|s: &mut App, i, _| s.pick_zone(ZONES[i].0))
-        .build(k);
+    let zones = SegmentedControl::new(&ZONES.map(|z| z.1), ZONES.iter().position(|z| z.0 == s.zone)).key("zones").label("Zone");
+    // Beside the title where there is room for both, and under it otherwise.
+    let beside = width >= 392.0;
+    let zones = if beside { zones.fit() } else { zones.width(Some(width)) };
+    let zones = zones.on_pick(|s: &mut App, i, _| s.pick_zone(ZONES[i].0)).build(k);
+    let (at_the_end, under) = if beside { (Some(zones), None) } else { (None, Some(zones)) };
     let picker = ColorPicker::new(s.hsv)
         .size(width, 168.0)
         .inputs(&s.typed, |s: &mut App| &mut s.typed)
@@ -151,7 +151,8 @@ fn colors(s: &App, look: &Look, able: bool, width: f32) -> El {
         .pt(16.0)
         .pb(18.0)
         .gap(14.0)
-        .child(card_head(k, None, "Colour", Some(zones)))
+        .child(card_head(k, None, "Colour", at_the_end))
+        .children(under)
         .child(picker)
 }
 

@@ -12,7 +12,7 @@ mod settings;
 use omen_core::wire::Request;
 use omen_core::{FanState, Profile, Status};
 use rune::{El, Icon, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, SegmentedControl, Select};
 
 pub use lighting::zone_color;
 
@@ -22,7 +22,7 @@ use crate::link::Absence;
 use crate::now::Value;
 use crate::theme::{Look, NUMBER, NUMBER_MEDIUM, SECTION};
 use crate::ui;
-use crate::ui::chart::{ChartId, Range, chart};
+use crate::ui::chart::{ChartId, LEAST_W, Range, chart};
 use crate::ui::gauge::bar;
 
 pub fn view(s: &App, look: &'static Look, panel: f32, overlays: &mut Vec<El>) -> El {
@@ -34,7 +34,7 @@ pub fn view(s: &App, look: &'static Look, panel: f32, overlays: &mut Vec<El>) ->
         Page::Cooling => cooling::view(s, look, width, &mut parts),
         Page::Lighting => lighting::view(s, look, width, &mut parts),
         Page::Graphics => graphics::view(s, look, width, &mut parts, overlays),
-        Page::Display => display::view(s, look, width, &mut parts),
+        Page::Display => display::view(s, look, width, &mut parts, overlays),
         Page::Battery => battery::view(s, look, width, &mut parts, overlays),
         Page::Settings => settings::view(s, look, &mut parts),
     }
@@ -97,11 +97,14 @@ pub const PROFILES: [(Profile, &str, &Icon); 3] = [
     (Profile::Performance, "Performance", &icons::BOLT),
 ];
 
+/// The width from which the toolbar has room for the vital numbers, however long they get.
+const VITALS_FROM: f32 = 810.0;
+
 /// The end of the toolbar: the vital numbers on pages that do not show them, and the profile.
 pub fn toolbar(s: &App, look: &Look, panel: f32) -> El {
     let k = look.k;
     let mut vitals = row().key("vitals").center_y().gap(18.0).pr(16.0);
-    if s.page != Page::Overview && panel > 760.0 {
+    if s.page != Page::Overview && panel >= VITALS_FROM {
         let degrees = s.prefs.degrees.unit();
         for (glyph, value, unit) in [
             (&icons::CHIP, Value::CpuTemp, degrees),
@@ -150,9 +153,19 @@ pub fn can(s: &App, capable: bool) -> bool {
     s.service == Service::Here && capable
 }
 
+/// A menu. Rune leaves it to the app to remember whether one is open, and without that it never
+/// opens, so the pages get theirs from here.
+fn menu(s: &App, key: &str, options: &[&str]) -> Select {
+    let (open, own) = (s.menus.get(key).copied().unwrap_or_default(), key.to_owned());
+    Select::new(key, options).open_state(&open, move |s: &mut App| s.menus.entry(own.clone()).or_default())
+}
+
+/// Between the cards of a page.
+const GAP: f32 = 12.0;
+
 /// `items` in rows of `n`, all of one width and each row of one height.
 fn columns(key: &str, n: usize, items: Vec<El>) -> El {
-    let mut all = col().key(key.to_owned()).w_full().gap(12.0);
+    let mut all = col().key(key.to_owned()).w_full().gap(GAP);
     let mut items = items.into_iter().peekable();
     let mut i = 0;
     while items.peek().is_some() {
@@ -160,7 +173,7 @@ fn columns(key: &str, n: usize, items: Vec<El>) -> El {
         let cells = (0..n).map(|j| {
             row().key(format!("cell-{j}")).grow(1.0).w(0.0).min_w(0.0).items_stretch().children(items.next())
         });
-        all = all.child(row().key(format!("row-{i}")).w_full().gap(12.0).items_stretch().children(cells.collect::<Vec<_>>()));
+        all = all.child(row().key(format!("row-{i}")).w_full().gap(GAP).items_stretch().children(cells.collect::<Vec<_>>()));
         i += 1;
     }
     all
@@ -182,7 +195,7 @@ fn history(s: &App, look: &'static Look, width: f32, charts: &[ChartId]) -> El {
         .justify_between()
         .child(text("History").font(SECTION).color(look.k.c.text_base).role("heading"))
         .child(ranges);
-    let across = if width < 740.0 { 1 } else { charts.len() };
+    let across = if width < charts.len() as f32 * (LEAST_W + GAP) - GAP { 1 } else { charts.len() };
     let charts = charts.iter().map(|&id| chart(s, look, id, None)).collect();
     col().key("history").w_full().gap(12.0).child(head).child(columns("charts", across, charts))
 }

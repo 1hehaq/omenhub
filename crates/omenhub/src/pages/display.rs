@@ -4,26 +4,31 @@ use rune::{El, col, el, icon, row, text};
 use rune_kit::{Badge, BadgeVariant, Callout, SegmentedControl};
 use rune_theme_opencode::icons as ic;
 
-use super::{columns, fact};
+use super::{GAP, columns, fact, menu};
 use crate::app::App;
 use crate::hypr::{self, Monitor};
 use crate::theme::{FIGURE, Look, NUMBER, NUMBER_MEDIUM};
 use crate::ui::{about_text, card, card_head};
 
-pub fn view(s: &App, look: &Look, width: f32, parts: &mut Vec<El>) {
+const PAD_X: f32 = 20.0;
+/// What a refresh rate takes in a row of them.
+const RATE_W: f32 = 68.0;
+
+pub fn view(s: &App, look: &Look, width: f32, parts: &mut Vec<El>, overlays: &mut Vec<El>) {
     let k = look.k;
     let Some(monitors) = s.monitors.as_deref() else {
         let words = "Refresh rates can be set here under Hyprland. In another desktop, use its own display settings.";
         parts.push(Callout::neutral().title("No Hyprland").description(words).build(k).key("elsewhere"));
         return;
     };
-    let across = if width < 640.0 { 1 } else { 2 };
-    let cards = monitors.iter().map(|m| monitor(s, look, m)).collect();
+    let across = if width < 760.0 { 1 } else { 2 };
+    let room = (width - GAP * (across - 1) as f32) / across as f32 - 2.0 * PAD_X;
+    let cards = monitors.iter().map(|m| monitor(s, look, m, room, overlays)).collect();
     parts.push(columns("monitors", across, cards));
     parts.push(about_text(k, "A lower rate saves power on battery: the built-in screen draws less at 60 Hz than at 165 Hz."));
 }
 
-fn monitor(s: &App, look: &Look, m: &Monitor) -> El {
+fn monitor(s: &App, look: &Look, m: &Monitor, room: f32, overlays: &mut Vec<El>) -> El {
     let k = look.k;
     let internal = m.name.starts_with("eDP");
     let title = if internal { "Built-in screen".to_owned() } else { m.model.clone() };
@@ -50,19 +55,26 @@ fn monitor(s: &App, look: &Look, m: &Monitor) -> El {
     let labels: Vec<String> = rates.iter().map(|r| format!("{r:.0} Hz")).collect();
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
     let picker = (rates.len() > 1).then(|| {
-        let (m, busy) = (m.clone(), s.busy);
-        SegmentedControl::new(&labels, now)
-            .key("rates")
-            .label("Refresh rate")
-            .fit()
-            .aria_disabled(busy)
-            .on_pick(move |s: &mut App, i, _| {
-                if !s.busy && now != Some(i) {
-                    let (m, rate) = (m.clone(), rates[i]);
-                    s.run(move || hypr::set_rate(&m, rate));
+        let (own, names) = (m.clone(), labels.iter().map(|&l| l.to_owned()).collect::<Vec<_>>());
+        let rates_shown = rates.len() as f32;
+        let pick = move |s: &mut App, i: usize| {
+            if !s.busy && now != Some(i) {
+                let (m, rate) = (own.clone(), rates[i]);
+                s.run(move || hypr::set_rate(&m, rate));
+            }
+        };
+        if rates_shown * RATE_W <= room {
+            let row = SegmentedControl::new(&labels, now).key("rates").label("Refresh rate").fit().aria_disabled(s.busy);
+            return row.on_pick(move |s: &mut App, i, _| pick(s, i)).build(k);
+        }
+        let menu = menu(s, &format!("{}-rates", m.name), &labels).label("Refresh rate").disabled(s.busy);
+        menu.current(now.map(|i| labels[i]))
+            .on_choose(move |s: &mut App, picked: &str, _| {
+                if let Some(i) = names.iter().position(|n| n == picked) {
+                    pick(s, i);
                 }
             })
-            .build(k)
+            .build(k, overlays)
     });
     let value = |words: String| text(words).font(NUMBER_MEDIUM);
     card(k)
@@ -70,7 +82,7 @@ fn monitor(s: &App, look: &Look, m: &Monitor) -> El {
         .grow(1.0)
         .w(0.0)
         .min_w(0.0)
-        .px(20.0)
+        .px(PAD_X)
         .pt(16.0)
         .pb(18.0)
         .gap(16.0)
