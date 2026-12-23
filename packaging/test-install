@@ -118,6 +118,13 @@ is "and which C library it needs" sh -c 'echo "$1" | grep -q "^Depends: libc6 (>
 is "with scripts that can run" sh -n -c "$(control postinst; control prerm; control postrm)"
 is "and everything belongs to root" test -z "$(ar p "$deb" data.tar.xz | tar -tvJ | grep -v ' 0/0 ')"
 
+# rpmbuild refuses a package with a file that is on no list, or with a list that names what is not there.
+into rpm install PREFIX=/usr LIBEXEC=/usr/libexec/omenhub INIT=systemd
+listed=$(sed -n '/^%files$/,/^$/{/^\//p}' packaging/rpm/omenhub.spec)
+all_there() { for file in $listed; do [ -e "$top/rpm$file" ] || return; done; }
+is "a package for Fedora and openSUSE lists every file" test -z "$(files rpm | grep -vE "^($(echo $listed | tr ' ' '|'))(/|\$)")"
+is "and no other" all_there
+
 # ---- the compiler for the module ----
 
 mkdir "$top/headers"
