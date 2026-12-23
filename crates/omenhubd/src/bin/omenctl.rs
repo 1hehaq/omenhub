@@ -298,7 +298,8 @@ fn describe(machine: &Machine, sample: &Sample, state: Option<&(Settings, Status
         line("Warning", alert.clone());
     }
     if !status.module {
-        line("Note", "the omenhub kernel module is not loaded, so most controls are missing".into());
+        let why = status.module_note.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
+        line("Note", format!("Most controls are missing without the kernel module.{why}"));
     }
     out
 }

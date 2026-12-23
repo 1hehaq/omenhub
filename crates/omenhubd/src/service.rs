@@ -2,6 +2,7 @@
 //! Time comes in as an argument, so days pass in a test in no time.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,9 @@ const SAVE_AFTER: Duration = Duration::from_secs(1);
 
 /// How long a charge switch that failed is left alone. Each try interrupts every core.
 const CHARGE_RETRY: Duration = Duration::from_secs(60);
+
+/// Where the module's loader writes why it did not load it.
+const MODULE_NOTE: &str = "/run/omenhub-module/note";
 
 /// Something that changed without the service doing it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,9 +206,12 @@ impl Service {
     // ---- looking --------------------------------------------------------------------------------
 
     /// Finds out what can be controlled. The module can be loaded, replaced or removed while the
-    /// service runs, and its attributes appear a moment after its device. This asks the firmware twice in the way that interrupts every core.
+    /// service runs, and its attributes appear a moment after its device. This asks the firmware
+    /// twice in the way that interrupts every core.
     fn meet_module(&mut self) {
         self.status.module = self.controls.has_module();
+        let note = fs::read_to_string(self.root.path(MODULE_NOTE)).ok().filter(|_| !self.status.module);
+        self.status.module_note = note.and_then(|n| n.lines().next().map(str::to_owned));
         self.status.caps = self.controls.caps();
         self.status.mux = self.controls.mux_now();
         self.status.mux_next = self.controls.mux_next();
@@ -278,7 +285,7 @@ impl Service {
             self.note(Part::Fans, result);
         }
         self.status.fan_state = Some(decision.state);
-        self.status.fan_target = match decision.order {
+        self.status.fan_target = match decision.order.in_steps() {
             Order::Speeds(s) => Some(s),
             _ => None,
         };

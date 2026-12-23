@@ -81,11 +81,7 @@ impl FanDriver {
         profile: Profile,
         order: Order,
     ) -> Option<Result<(), String>> {
-        // The firmware counts in hundreds; anything finer would be sent for nothing.
-        let order = match order {
-            Order::Speeds(s) => Order::Speeds(s.map(|rpm| rpm.div_ceil(100) * 100)),
-            other => other,
-        };
+        let order = order.in_steps();
         let followed = match (&self.known, order) {
             (Known::Untouched, Order::Firmware) => true,
             // A profile brings its own thermal mode, so once is enough.

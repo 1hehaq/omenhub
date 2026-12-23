@@ -81,6 +81,8 @@ pub struct Status {
     pub board: String,
     /// Whether the omenhub kernel module is loaded and bound.
     pub module: bool,
+    /// Why the module was not loaded, as far as its loader knows.
+    pub module_note: Option<String>,
     pub caps: Caps,
     pub profile: Option<Profile>,
     pub fan_state: Option<FanState>,
@@ -107,6 +109,7 @@ impl Status {
         w.put("version", &self.version);
         w.put("board", &self.board);
         w.put("module", yes_no(self.module));
+        w.put_some("module.note", self.module_note.as_ref());
         for (name, on) in self.caps.named() {
             w.put(format_args!("can.{name}"), yes_no(on));
         }
@@ -147,6 +150,7 @@ impl Status {
                 "version" => value.clone_into(&mut s.version),
                 "board" => value.clone_into(&mut s.board),
                 "module" => s.module = parse_yes_no(value)?,
+                "module.note" => s.module_note = Some(value.to_owned()),
                 "profile" => s.profile = Some(value.parse()?),
                 "fan.state" => s.fan_state = Some(value.parse()?),
                 "fan.target" => s.fan_target = Some(two(value)?),
@@ -232,6 +236,7 @@ mod tests {
             version: "0.1.0".into(),
             board: "8BCD".into(),
             module: true,
+            module_note: Some("The kernel refused it.".into()),
             caps: Caps { profile: true, fans: true, lighting: true, mux: true, ..Caps::default() },
             profile: Some(Profile::Performance),
             fan_state: Some(FanState::HeatFloor),

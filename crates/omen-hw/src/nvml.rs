@@ -133,11 +133,12 @@ impl Session {
         let has_memory = unsafe { (l.memory)(device, &mut memory) } == 0;
         let watts = |milliwatts: c_uint| milliwatts as f32 / 1000.0;
         let megabytes = |bytes: u64| (bytes >> 20) as u32;
+        let watt_limit = number(&|v| unsafe { (l.power_limit)(device, v) }).map(watts);
         Some(GpuSample {
             temp: u8::try_from(temp).ok(),
             load: has_load.then_some(load.gpu.min(100) as u8),
-            watts: number(&|v| unsafe { (l.power)(device, v) }).map(watts),
-            watt_limit: number(&|v| unsafe { (l.power_limit)(device, v) }).map(watts),
+            watts: number(&|v| unsafe { (l.power)(device, v) }).map(watts).filter(|&w| believable(w, watt_limit)),
+            watt_limit,
             clock_mhz: number(&|v| unsafe { (l.clock)(device, CLOCK_GRAPHICS, v) }).map(|c| c as u16),
             memory_used_mb: has_memory.then(|| megabytes(memory.used)),
             memory_total_mb: has_memory.then(|| megabytes(memory.total)),
@@ -145,9 +146,30 @@ impl Session {
     }
 }
 
+/// Whether the GPU can be using this much. For the first second after it woke up, this driver says
+/// 588 W.
+fn believable(watts: f32, limit: Option<f32>) -> bool {
+    // No laptop gives its GPU 200 W.
+    watts <= limit.unwrap_or(200.0) * 1.5
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         // SAFETY: pairs with the successful init in `open`. The handle is not used afterwards.
         unsafe { (self.library.shutdown)() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_power_reported_right_after_waking_up_is_not_believed() {
+        assert!(!believable(588.206, Some(110.0)));
+        assert!(!believable(588.206, None));
+        assert!(believable(3.9, Some(110.0)));
+        assert!(believable(3.9, None));
+        assert!(believable(124.0, Some(110.0)), "short peaks above the limit are real");
     }
 }

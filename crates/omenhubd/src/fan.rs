@@ -46,6 +46,17 @@ pub enum Order {
     Speeds([u16; 2]),
 }
 
+impl Order {
+    /// As the firmware can take it. It counts in hundreds, and anything finer would be sent for
+    /// nothing.
+    pub fn in_steps(self) -> Order {
+        match self {
+            Order::Speeds(s) => Order::Speeds(s.map(|rpm| rpm.div_ceil(100) * 100)),
+            other => other,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Decision {
     pub order: Order,

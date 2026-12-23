@@ -258,6 +258,19 @@ fn a_curve_follows_the_temperature() {
     assert_eq!(sim.writes().last().map(String::as_str), Some("fan_control=5000 5000"));
 }
 
+#[test]
+fn the_speed_reported_is_the_speed_sent() {
+    let mut sim = Sim::new(&with(|s| {
+        let t = s.tuning_mut(Profile::Balanced);
+        t.fan_mode = FanMode::Curve;
+        t.cpu_curve = "40:2000 60:3000 80:5000".parse::<Curve>().expect("curve");
+    }));
+    sim.f.set(CPU_TEMP, "56700");
+    sim.run(5);
+    assert_eq!(sim.writes().last().map(String::as_str), Some("fan_control=2900 2900"));
+    assert_eq!(sim.service.status().fan_target, Some([2900, 2900]));
+}
+
 // ---- profiles -----------------------------------------------------------------------------------
 
 #[test]
@@ -620,6 +633,20 @@ fn the_module_can_come_and_go() {
     sim.run(60);
     assert!(sim.service.status().module);
     assert_eq!(sim.writes()[..2], ["fan_control=software balanced", "fan_control=3000 3000"]);
+}
+
+#[test]
+fn a_module_that_was_left_out_is_explained_until_it_is_there() {
+    let f = Fixture::new();
+    f.rename("/sys/devices/platform/omenhub", "/sys/devices/platform/away");
+    f.set("/run/omenhub-module/note", "The headers of the kernel 7.3 are not installed.\n");
+    let mut sim = Sim::on(f, &Settings::default());
+    let note = |sim: &Sim| sim.service.status().module_note.clone();
+    assert_eq!(note(&sim).as_deref(), Some("The headers of the kernel 7.3 are not installed."));
+    sim.f.remove("/run/omenhub-module/note");
+    sim.f.rename("/sys/devices/platform/away", "/sys/devices/platform/omenhub");
+    sim.run(60);
+    assert_eq!(note(&sim), None);
 }
 
 #[test]
